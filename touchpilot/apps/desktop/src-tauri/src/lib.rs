@@ -1094,6 +1094,17 @@ let maxCandidates = 120
 let maxVisited = 800
 let maxDepth = 8
 
+/*
+ * Menus are never the screen.
+ *
+ * When this probe could not see a window it used to walk the application
+ * root, whose first child is the menu bar -- so its whole budget went on
+ * File, Edit and View, and a model asked "where is the button" was handed
+ * twelve menu titles as the entire screen. Nothing that reads as a menu is
+ * collected or descended into, whatever else goes wrong.
+ */
+let menuRoles: Set<String> = ["AXMenuBar", "AXMenuBarItem", "AXMenu", "AXMenuItem"]
+
 func emit() {
   let payload = AccessibilityPayload(candidates: candidates, errors: errors)
   let encoder = JSONEncoder()
@@ -1215,54 +1226,85 @@ func candidateLabel(
   return nil
 }
 
-func visit(_ element: AXUIElement, depth: Int) {
-  if candidates.count >= maxCandidates || visitedCount >= maxVisited || depth > maxDepth {
-    return
-  }
+/*
+ * Breadth-first, because the budget is shared.
+ *
+ * Depth-first spent the 800-element budget running down whichever branch
+ * happened to come first -- on a long document that was the document, and the
+ * sidebar and toolbar were never reached. Visiting level by level spreads the
+ * same budget across the window, which is the shape the question has: "what
+ * controls are on this screen", not "what is at the bottom of the first list".
+ */
+func walk(fromWindows windows: [AXUIElement]) {
+  var queue: [(AXUIElement, Int)] = windows.map { ($0, 0) }
+  var head = 0
 
-  visitedCount += 1
+  while head < queue.count {
+    let (element, depth) = queue[head]
+    head += 1
 
-  let role = stringAttribute(element, kAXRoleAttribute as CFString)
-  let subrole = stringAttribute(element, kAXSubroleAttribute as CFString)
-  let name = stringAttribute(element, kAXTitleAttribute as CFString)
-  let description = stringAttribute(element, kAXDescriptionAttribute as CFString)
-  let help = stringAttribute(element, kAXHelpAttribute as CFString)
-  let value = stringAttribute(element, kAXValueAttribute as CFString)
-  let position = pointAttribute(element, kAXPositionAttribute as CFString)
-  let size = sizeAttribute(element, kAXSizeAttribute as CFString)
-  let label = candidateLabel(name: name, description: description, help: help, value: value)
+    if candidates.count >= maxCandidates || visitedCount >= maxVisited || depth > maxDepth {
+      return
+    }
 
-  if
-    let position,
-    let size,
-    let label,
-    size.width >= 4,
-    size.height >= 4,
-    position.x.isFinite,
-    position.y.isFinite,
-    size.width.isFinite,
-    size.height.isFinite
-  {
-    candidates.append(
-      AccessibilityCandidate(
-        label: label,
-        name: name,
-        description: description,
-        help: help,
-        role: [role, subrole].compactMap { normalized($0) }.joined(separator: " "),
-        value: value,
-        x: Double(position.x),
-        y: Double(position.y),
-        width: Double(size.width),
-        height: Double(size.height)
+    visitedCount += 1
+
+    let role = stringAttribute(element, kAXRoleAttribute as CFString)
+
+    if let role, menuRoles.contains(role) {
+      continue
+    }
+
+    let subrole = stringAttribute(element, kAXSubroleAttribute as CFString)
+    let name = stringAttribute(element, kAXTitleAttribute as CFString)
+    let description = stringAttribute(element, kAXDescriptionAttribute as CFString)
+    let help = stringAttribute(element, kAXHelpAttribute as CFString)
+    let value = stringAttribute(element, kAXValueAttribute as CFString)
+    let position = pointAttribute(element, kAXPositionAttribute as CFString)
+    let size = sizeAttribute(element, kAXSizeAttribute as CFString)
+    let label = candidateLabel(name: name, description: description, help: help, value: value)
+
+    if
+      let position,
+      let size,
+      let label,
+      size.width >= 4,
+      size.height >= 4,
+      position.x.isFinite,
+      position.y.isFinite,
+      size.width.isFinite,
+      size.height.isFinite
+    {
+      candidates.append(
+        AccessibilityCandidate(
+          label: label,
+          name: name,
+          description: description,
+          help: help,
+          role: [role, subrole].compactMap { normalized($0) }.joined(separator: " "),
+          value: value,
+          x: Double(position.x),
+          y: Double(position.y),
+          width: Double(size.width),
+          height: Double(size.height)
+        )
       )
-    )
-  }
+    }
 
-  let children = elementArrayAttribute(element, kAXChildrenAttribute as CFString)
-  for child in children {
-    visit(child, depth: depth + 1)
+    for child in elementArrayAttribute(element, kAXChildrenAttribute as CFString) {
+      queue.append((child, depth + 1))
+    }
   }
+}
+
+func singleWindowAttribute(_ element: AXUIElement, _ attribute: CFString) -> AXUIElement? {
+  guard let value = copyAttribute(element, attribute) else {
+    return nil
+  }
+  guard CFGetTypeID(value) == AXUIElementGetTypeID() else {
+    return nil
+  }
+  return (value as! AXUIElement)
 }
 
 guard let app = selectApplication() else {
@@ -1272,15 +1314,39 @@ guard let app = selectApplication() else {
 }
 
 let root = AXUIElementCreateApplication(app.processIdentifier)
-let windows = elementArrayAttribute(root, kAXWindowsAttribute as CFString)
+
+/*
+ * The window list, then the focused window, then the main one.
+ *
+ * kAXWindowsAttribute only lists windows on the current Space. An application
+ * parked on another Space answers with an empty list while its focused and
+ * main window attributes still resolve -- measured on this machine: Notes and
+ * Claude reported zero windows and a perfectly reachable focused window. The
+ * old code took the empty list at its word and walked the application root
+ * instead, which is where the menu-bar-as-screen answers came from.
+ */
+var windows = elementArrayAttribute(root, kAXWindowsAttribute as CFString)
 
 if windows.isEmpty {
-  visit(root, depth: 0)
-} else {
-  for window in windows {
-    visit(window, depth: 0)
+  for attribute in [kAXFocusedWindowAttribute, kAXMainWindowAttribute] {
+    if let window = singleWindowAttribute(root, attribute as CFString) {
+      if !windows.contains(where: { CFEqual($0, window) }) {
+        windows.append(window)
+      }
+    }
   }
 }
+
+if windows.isEmpty {
+  // Said plainly, and nothing walked. "No window" with zero candidates is an
+  // answer the caller can act on; a list of menu titles is a lie shaped like
+  // evidence.
+  errors.append("no window is visible for \(app.localizedName ?? "the app"); it may be minimized or showing nothing")
+  emit()
+  exit(0)
+}
+
+walk(fromWindows: windows)
 
 if candidates.isEmpty {
   errors.append("native Accessibility returned no labelled candidates for \(app.localizedName ?? "frontmost app")")
