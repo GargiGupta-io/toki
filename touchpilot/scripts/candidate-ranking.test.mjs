@@ -1,6 +1,12 @@
+/*
+ * These exercised a JavaScript copy of the ranker whose call took an options
+ * object. The copy is gone -- it drifted from the module the app ships, which
+ * takes the goal as a string -- and these now test the shipping module through
+ * the shipping signature.
+ */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { rankScreenCandidates } from "./candidate-ranking.mjs";
+import { rankScreenCandidates } from "../apps/desktop/src/candidateRanking.ts";
 
 const candidates = [
   {
@@ -65,9 +71,7 @@ test("rankScreenCandidates prefers exact trusted DOM targets over broad regions"
         height: 44,
       },
     ],
-    {
-      goal: "Download the report",
-    },
+    "Download the report",
   );
 
   assert.equal(ranked[0].id, "dom-download");
@@ -103,9 +107,7 @@ test("rankScreenCandidates penalizes hidden and disabled candidates", () => {
         height: 40,
       },
     ],
-    {
-      goal: "Submit the form",
-    },
+    "Submit the form",
   );
 
   assert.equal(ranked[0].id, "visible-submit");
@@ -113,9 +115,7 @@ test("rankScreenCandidates penalizes hidden and disabled candidates", () => {
 });
 
 test("rankScreenCandidates prioritizes matching clickable targets", () => {
-  const ranked = rankScreenCandidates(candidates, {
-    goal: "Click the download button",
-  });
+  const ranked = rankScreenCandidates(candidates, "Click the download button");
 
   assert.equal(ranked[0].id, "download-button");
   assert.ok(ranked[0].rank.score > ranked[1].rank.score);
@@ -124,9 +124,7 @@ test("rankScreenCandidates prioritizes matching clickable targets", () => {
 });
 
 test("rankScreenCandidates penalizes duplicate generic labels", () => {
-  const ranked = rankScreenCandidates(candidates, {
-    goal: "Click info",
-  });
+  const ranked = rankScreenCandidates(candidates, "Click info");
   const info = ranked.filter((candidate) => candidate.label === "Info");
 
   assert.equal(info.length, 2);
@@ -134,10 +132,7 @@ test("rankScreenCandidates penalizes duplicate generic labels", () => {
 });
 
 test("rankScreenCandidates limits returned candidates", () => {
-  const ranked = rankScreenCandidates(candidates, {
-    goal: "open dashboard info download",
-    maxCandidates: 2,
-  });
+  const ranked = rankScreenCandidates(candidates, "open dashboard info download", 2);
 
   assert.equal(ranked.length, 2);
   assert.deepEqual(

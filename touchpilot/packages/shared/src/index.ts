@@ -31,17 +31,24 @@ export type TargetBox = {
 
 export type ScreenCandidate = TargetBox & {
   id: string;
-  role:
-    | "accessibility_element"
-    | "ocr_text"
-    | "dom_button"
-    | "dom_link"
-    | "dom_input"
-    | "dom_select"
-    | "dom_textarea"
-    | "dom_candidate"
-    | "vision_control"
-    | "manual";
+  /**
+   * What the element is, in the words of whatever reported it.
+   *
+   * Native macOS candidates carry the accessibility tree's own names --
+   * "AXButton", "AXRadioButton AXSegment", "AXStaticText" -- joined
+   * role-then-subrole. Web candidates use dom_* names, recognised text is
+   * "ocr_text", and "accessibility_element" marks a native element that
+   * published no role of its own.
+   *
+   * Deliberately a string. This was declared as a nine-name union while the
+   * wire carried anything the tree said, and the declaration was believed
+   * over the wire: every list of "clickable roles" held only union names, so
+   * growing a box to a real macOS control never ran, and an error message was
+   * confidently pointed at as a thing to click. uiRoleInteractivity.ts is the
+   * one place that interprets these; nothing else should compare against a
+   * role name directly.
+   */
+  role: string;
   source?: "accessibility" | "ocr" | "dom" | "manual";
   rank?: {
     position?: number;

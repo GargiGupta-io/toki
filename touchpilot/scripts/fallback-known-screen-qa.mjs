@@ -1,4 +1,4 @@
-import { rankScreenCandidates } from "./candidate-ranking.mjs";
+import { rankScreenCandidates } from "../apps/desktop/src/candidateRanking.ts";
 
 const fallbackCandidates = [
   {
@@ -73,10 +73,7 @@ function pass(message) {
 }
 
 function expectTopLabel(goal, expectedLabel, candidates = fallbackCandidates) {
-  const ranked = rankScreenCandidates(candidates, {
-    goal,
-    maxCandidates: 5,
-  });
+  const ranked = rankScreenCandidates(candidates, goal, 5);
   const top = ranked[0];
 
   if (top?.label !== expectedLabel) {

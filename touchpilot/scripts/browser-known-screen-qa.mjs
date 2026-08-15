@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { rankScreenCandidates } from "./candidate-ranking.mjs";
+import { rankScreenCandidates } from "../apps/desktop/src/candidateRanking.ts";
 
 const defaultPayloadPath = join(
   process.cwd(),
@@ -80,10 +80,7 @@ const cases = [
 ];
 
 for (const testCase of cases) {
-  const ranked = rankScreenCandidates(usableCandidates, {
-    goal: testCase.goal,
-    maxCandidates: 5,
-  });
+  const ranked = rankScreenCandidates(usableCandidates, testCase.goal, 5);
   const top = ranked[0];
 
   if (top?.label !== testCase.expectedLabel) {

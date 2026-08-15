@@ -4,7 +4,7 @@ import {
   readBrowserCandidatePayload,
   readLatestBrowserCandidateBridge,
 } from "./browser-candidate-payload.mjs";
-import { rankScreenCandidates } from "./candidate-ranking.mjs";
+import { rankScreenCandidates } from "../apps/desktop/src/candidateRanking.ts";
 import { collectMacAccessibilityCandidates } from "./macos-accessibility-candidates.mjs";
 import { collectMacVisionOcrCandidates } from "./macos-vision-ocr-candidates.mjs";
 
@@ -233,10 +233,11 @@ async function createGuidanceRequest({ imagePath, image, size }) {
     displayHeight,
     scaleFactor,
   });
-  const rankedCandidates = rankScreenCandidates(candidateResult.candidates, {
-    goal: process.env.TOKI_KNOWN_SCREEN_GOAL?.trim() || DEFAULT_GOAL,
-    maxCandidates: getNumberEnv("TOKI_KNOWN_SCREEN_MAX_CANDIDATES", 20),
-  });
+  const rankedCandidates = rankScreenCandidates(
+    candidateResult.candidates,
+    process.env.TOKI_KNOWN_SCREEN_GOAL?.trim() || DEFAULT_GOAL,
+    getNumberEnv("TOKI_KNOWN_SCREEN_MAX_CANDIDATES", 20),
+  );
 
   const request = {
     goal: process.env.TOKI_KNOWN_SCREEN_GOAL?.trim() || DEFAULT_GOAL,
