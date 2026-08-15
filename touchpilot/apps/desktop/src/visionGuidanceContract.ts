@@ -168,7 +168,18 @@ function getCandidateImageBox(candidate: ScreenCandidate, request: GuidanceReque
 }
 
 function getTopCandidateSummary(request: GuidanceRequest) {
-  const topCandidates = request.screen.candidates?.slice(0, 12) ?? [];
+  /*
+   * Everything the ranker chose, not the first twelve of it.
+   *
+   * Twenty candidates are selected upstream -- some for matching the request,
+   * the rest deliberately spread across the window so the model knows where
+   * things are. Cutting the list to twelve here threw away eight of those
+   * choices after they were made, for a saving of about two hundred prompt
+   * tokens. The control that was asked for is exactly the kind of thing that
+   * lives in the tail: ranked low because the spoken words did not match its
+   * label, included because it was somewhere the rest were not.
+   */
+  const topCandidates = request.screen.candidates?.slice(0, 20) ?? [];
 
   if (topCandidates.length === 0) {
     return "No OCR/accessibility candidates were available.";

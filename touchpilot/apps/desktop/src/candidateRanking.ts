@@ -49,10 +49,47 @@ function tokenize(value: string): string[] {
     .filter((token) => token.length >= 2);
 }
 
+/**
+ * "issue" has to find "Issues".
+ *
+ * Somebody speaks in their own words and the interface has its own: the
+ * commonest gap between the two in English is a single trailing s. Asked to
+ * open the issue navigator, the button macOS labels "Issues" scored zero on
+ * exact tokens, and an error message that happened to contain the word
+ * "issues"... also scored zero, but the panel named "Issue Navigator" won on
+ * a coincidence rather than the control doing the winning.
+ *
+ * Deliberately no more than the trailing s. A real stemmer invents matches --
+ * "billing" and "bills" are different controls -- and every invented match
+ * takes a slot in the evidence from a real one. Words under four characters
+ * are left whole ("as" is not the plural of "a"), and a double-s ending is
+ * left whole ("access", "less") because stripping it makes a different word.
+ */
+function stemToken(token: string): string {
+  return token.length >= 4 && token.endsWith("s") && !token.endsWith("ss")
+    ? token.slice(0, -1)
+    : token;
+}
+
 function countMatchingTokens(label: string, goalTokens: string[]): number {
   const labelTokens = new Set(tokenize(label));
 
   return goalTokens.filter((token) => labelTokens.has(token)).length;
+}
+
+/**
+ * Tokens that match only once both sides lose their plural.
+ *
+ * Counted apart from exact matches and scored below them, so a stem match can
+ * never outrank the control somebody named precisely.
+ */
+function countStemMatchingTokens(label: string, goalTokens: string[]): number {
+  const labelTokens = new Set(tokenize(label));
+  const labelStems = new Set([...labelTokens].map(stemToken));
+
+  return goalTokens.filter(
+    (token) => !labelTokens.has(token) && labelStems.has(stemToken(token)),
+  ).length;
 }
 
 function hasExactLabelMatch(label: string, goal: string): boolean {
@@ -220,6 +257,16 @@ export function rankScreenCandidates(
         score += matchCount * 12;
         relevance += matchCount * 12;
         reasons.push(`goal-text:${matchCount}`);
+      }
+
+      const stemMatchCount = countStemMatchingTokens(candidate.label, goalTokens);
+
+      if (stemMatchCount > 0) {
+        // Below an exact token's 12, so naming a control precisely always
+        // beats a plural away from it.
+        score += stemMatchCount * 8;
+        relevance += stemMatchCount * 8;
+        reasons.push(`goal-stem:${stemMatchCount}`);
       }
 
       const intentScore = scoreCandidateIntent(candidate, goal);

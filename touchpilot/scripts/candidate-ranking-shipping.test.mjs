@@ -145,3 +145,106 @@ test("nothing is dropped when everything fits", () => {
 
   assert.equal(ranked.length, candidates.length);
 });
+
+/*
+ * The singular finds the plural.
+ *
+ * "Open the issue navigator", answered on a screen where macOS labels the
+ * control "Issues": the button scored zero on the words that were said, and a
+ * panel that happened to contain the word "Issue" won instead. The commonest
+ * gap between what somebody says and what an interface writes is one trailing
+ * s, and the ranker treated it as no relation at all.
+ */
+
+test("a spoken singular scores against the labelled plural", () => {
+  const ranked = rankScreenCandidates(
+    [
+      {
+        id: "ax-issues",
+        label: "Issues",
+        role: "AXRadioButton AXSegment",
+        source: "accessibility",
+        x: 354,
+        y: 85,
+        width: 28,
+        height: 28,
+      },
+      {
+        id: "ax-reports",
+        label: "Reports",
+        role: "AXRadioButton AXSegment",
+        source: "accessibility",
+        x: 479,
+        y: 85,
+        width: 28,
+        height: 28,
+      },
+    ],
+    "open the issue navigator",
+  );
+
+  assert.equal(ranked[0].id, "ax-issues");
+  assert.ok(
+    ranked[0].rank.reasons.some((reason) => reason.startsWith("goal-stem")),
+    `matched via stem: ${ranked[0].rank.reasons.join(", ")}`,
+  );
+  assert.ok((ranked[0].rank.relevance ?? 0) > 0, "the match counts as relevance");
+});
+
+test("naming a control precisely still beats a plural away from it", () => {
+  // The stem match is worth less than the exact one by design: inventing a
+  // relation must never outrank stating one.
+  const ranked = rankScreenCandidates(
+    [
+      {
+        id: "ax-exact",
+        label: "Issue",
+        role: "AXButton",
+        source: "accessibility",
+        x: 100,
+        y: 85,
+        width: 60,
+        height: 28,
+      },
+      {
+        id: "ax-plural",
+        label: "Issues",
+        role: "AXButton",
+        source: "accessibility",
+        x: 200,
+        y: 85,
+        width: 60,
+        height: 28,
+      },
+    ],
+    "open the issue tracker",
+  );
+
+  assert.equal(ranked[0].id, "ax-exact");
+});
+
+test("short words and double-s endings are left whole", () => {
+  // "as" is not the plural of "a", and "access" without its s is a different
+  // word. Both would be invented matches, and every invented match takes an
+  // evidence slot from a real one.
+  const ranked = rankScreenCandidates(
+    [
+      {
+        id: "ax-access",
+        label: "Access",
+        role: "AXButton",
+        source: "accessibility",
+        x: 100,
+        y: 85,
+        width: 60,
+        height: 28,
+      },
+    ],
+    "show me the acces panel",
+  );
+
+  assert.ok(
+    !ranked[0].rank.reasons.some((reason) => reason.startsWith("goal-stem")),
+    `no invented match: ${ranked[0].rank.reasons.join(", ")}`,
+  );
+});
