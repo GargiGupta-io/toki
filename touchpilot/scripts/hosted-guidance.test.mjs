@@ -481,3 +481,140 @@ test("the key never travels to the desktop", async () => {
 
   assert.doesNotMatch(handler, /apiKey.*json\(|json\(.*apiKey/u);
 });
+
+/*
+ * Waiting out a sleeping service.
+ *
+ * The host suspends the service after fifteen minutes and answers 502 or 503
+ * instantly while nothing is listening. The client used to wait four seconds
+ * and try once -- less than a third of the fastest wake measured on this
+ * project, and a twelfth of the "50 seconds or more" the host itself warns
+ * about. So the retry written to survive a cold start failed on exactly the
+ * request it existed for.
+ *
+ * Mock timers, because the real schedule spends over a minute waiting and a
+ * test suite should not.
+ */
+
+/*
+ * Advance mocked time until an awaited call settles.
+ *
+ * This Node build's mock timers only tick synchronously, and the code under
+ * test awaits a real promise between waits -- so time has to move in steps
+ * with the microtask queue flushed after each one, or the continuation never
+ * runs and the timer that was scheduled inside it never exists.
+ */
+async function settleWithTimers(pending, timers, stepMs = 1_000, maxSteps = 400) {
+  let settled = false;
+  const tracked = pending.then(
+    (value) => { settled = true; return value; },
+    (error) => { settled = true; throw error; },
+  );
+
+  for (let step = 0; step < maxSteps && !settled; step += 1) {
+    timers.tick(stepMs);
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+  }
+
+  return tracked;
+}
+
+test("a sleeping service is waited out, not given up on after one try", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+
+  let attempts = 0;
+  const client = createTokiApiClient({
+    endpoint: "https://api.toki.test",
+    session: { async accessToken() { return "token-abc"; } },
+    send: async () => {
+      attempts += 1;
+      // Awake on the fourth attempt, which is about 28 seconds in -- well
+      // past the old four-second single retry.
+      return attempts < 4
+        ? { status: 503, body: {} }
+        : { status: 200, body: { rawAnswer: "{}" } };
+    },
+  });
+
+  const reply = await settleWithTimers(
+    client.vision({ prompt: "p", imageBase64: "aaaa", imageFormat: "png" }),
+    t.mock.timers,
+  );
+
+  assert.equal(attempts, 4, `gave up after ${attempts} attempts`);
+  assert.notEqual(reply.kind, "error");
+});
+
+test("the waiting is announced once, before it starts", async (t) => {
+  // The overlay says "waking the service" instead of showing a screenshot
+  // message for a minute of network waiting.
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+
+  let announced = 0;
+  let attempts = 0;
+  const client = createTokiApiClient({
+    endpoint: "https://api.toki.test",
+    session: { async accessToken() { return "token-abc"; } },
+    onColdStart: () => { announced += 1; },
+    send: async () => {
+      attempts += 1;
+      return attempts < 3
+        ? { status: 502, body: {} }
+        : { status: 200, body: { rawAnswer: "{}" } };
+    },
+  });
+
+  await settleWithTimers(
+    client.vision({ prompt: "p", imageBase64: "aaaa", imageFormat: "png" }),
+    t.mock.timers,
+  );
+
+  assert.equal(announced, 1, "said once, not once per attempt");
+});
+
+test("a service that never wakes is reported, not waited on forever", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+
+  let attempts = 0;
+  const client = createTokiApiClient({
+    endpoint: "https://api.toki.test",
+    session: { async accessToken() { return "token-abc"; } },
+    send: async () => {
+      attempts += 1;
+      return { status: 503, body: {} };
+    },
+  });
+
+  await settleWithTimers(
+    client.vision({ prompt: "p", imageBase64: "aaaa", imageFormat: "png" }),
+    t.mock.timers,
+  );
+
+  // Bounded: the first attempt plus the planned waits, and no more.
+  assert.ok(attempts >= 4 && attempts <= 8, `${attempts} attempts`);
+});
+
+test("an answer is an answer -- 4xx is never retried", async (t) => {
+  // Repeating a request that costs money is not a fix for anything, and a 402
+  // is the service saying the free allowance is spent.
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+
+  let attempts = 0;
+  const client = createTokiApiClient({
+    endpoint: "https://api.toki.test",
+    session: { async accessToken() { return "token-abc"; } },
+    send: async () => {
+      attempts += 1;
+      return { status: 402, body: { error: "allowance spent", upgrade: true } };
+    },
+  });
+
+  await settleWithTimers(
+    client.vision({ prompt: "p", imageBase64: "aaaa", imageFormat: "png" }),
+    t.mock.timers,
+  );
+
+  assert.equal(attempts, 1);
+});

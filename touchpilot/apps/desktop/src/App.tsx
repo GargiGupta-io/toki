@@ -192,6 +192,7 @@ import {
   type DiagnosticsSettings,
 } from "./diagnosticsSettings";
 import { createAuthSession, listenForAuthCallback } from "./authBindings";
+import { coldStartNotice } from "./coldStart";
 import { signedOut } from "./authSession";
 import type { AuthSession, AuthState } from "./authSession";
 import { transcribeNativeVoiceCapture } from "./voiceTranscription";
@@ -721,6 +722,7 @@ function getTokiTopStatusModel({
   voiceRuntime,
   overlayState,
   isRefreshingCapture,
+  serviceWaking,
   pointerExplanation,
   guidanceFailure,
   guidanceSuggestions,
@@ -740,6 +742,8 @@ function getTokiTopStatusModel({
   voiceRuntime: VoiceRuntimeState;
   overlayState: OverlayState;
   isRefreshingCapture: boolean;
+  /** The service was asleep and is being waited out. */
+  serviceWaking: boolean;
   pointerExplanation: PointerExplanationState | null;
   guidanceFailure: string | null;
   /** What Toki offered instead, when it could not find what was asked for. */
@@ -943,7 +947,16 @@ function getTokiTopStatusModel({
     return {
       mode: "thinking",
       label: "Finding the next step",
-      message: "Reading the active screen",
+      /*
+       * A sleeping service is not a stalled app.
+       *
+       * The free tier suspends after fifteen minutes and takes up to a minute
+       * to wake. Shown as "Reading the active screen" that minute reads as
+       * Toki having hung on a screenshot, which is the one explanation that
+       * makes somebody quit and try again -- cancelling the wake they were
+       * already most of the way through.
+       */
+      message: serviceWaking ? coldStartNotice : "Reading the active screen",
     };
   }
 
@@ -2324,6 +2337,14 @@ function OverlayWindowApp() {
   const [riskTargetRevealed, setRiskTargetRevealed] = useState(false);
   const [captureError, setCaptureError] = useState<string | null>(null);
   const [isRefreshingCapture, setIsRefreshingCapture] = useState(false);
+  /*
+   * Whether the guidance service is being waited out.
+   *
+   * Set when a request meets a sleeping host and cleared when that request
+   * ends, so the panel explains the pause rather than showing a screenshot
+   * message for a minute of network waiting.
+   */
+  const [serviceWaking, setServiceWaking] = useState(false);
   const [gestureRuntime, setGestureRuntime] = useState<GestureRuntimeState>(() =>
     createDefaultGestureRuntimeState(),
   );
@@ -2945,6 +2966,7 @@ function OverlayWindowApp() {
     voiceRuntime,
     overlayState,
     isRefreshingCapture,
+    serviceWaking,
     pointerExplanation,
     guidanceFailure: visibleGuidanceFailure,
     guidanceSuggestions: pendingSuggestions,
@@ -4509,6 +4531,7 @@ function OverlayWindowApp() {
         const apiClient = createTokiApiClient({
           endpoint,
           session: authSessionRef.current,
+          onColdStart: () => setServiceWaking(true),
         });
         const provider = createGuidanceProviderAdapter(providerMode, {
           endpoint,
@@ -4874,6 +4897,8 @@ function OverlayWindowApp() {
       // that nothing is being analyzed while a screenshot is still in the air.
       if (!isSuperseded()) {
         setIsRefreshingCapture(false);
+        // The wait is over however it ended, so the notice goes with it.
+        setServiceWaking(false);
         guidanceRefreshInFlightRef.current = false;
       }
     }

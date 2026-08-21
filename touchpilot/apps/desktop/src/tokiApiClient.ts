@@ -9,6 +9,7 @@ import {
   readHostedVisionResponse,
   type HostedVisionReply,
 } from "./hostedVisionProvider";
+import { planColdStartWaits } from "./coldStart";
 import type { HostedTranscriptionReply } from "./voiceTranscription";
 
 /**
@@ -57,13 +58,7 @@ export type TokiApiClient = {
   manageSubscription(): Promise<{ url: string } | { error: string }>;
 };
 
-/**
- * How long to wait before the single cold-start retry.
- *
- * Long enough for a container to finish starting, short enough that somebody
- * watching does not conclude the app has hung.
- */
-const coldStartWaitMs = 4_000;
+
 
 const signedOutReply: HostedVisionReply = {
   kind: "signed_out",
@@ -73,6 +68,7 @@ const signedOutReply: HostedVisionReply = {
 export function createTokiApiClient({
   endpoint,
   session,
+  onColdStart,
   send = (path, accessToken, body) =>
     invoke<ApiReply>("toki_api_request", {
       endpoint,
@@ -83,6 +79,11 @@ export function createTokiApiClient({
 }: {
   endpoint: string | undefined;
   session: AuthSession | null;
+  /**
+   * Called once when a request meets a sleeping service, before the waiting
+   * starts. The overlay uses it to say what the pause is.
+   */
+  onColdStart?: () => void;
   send?: (
     path: string,
     accessToken: string,
@@ -104,20 +105,38 @@ export function createTokiApiClient({
 
     const reply = await send(path, token, body);
 
-    // One retry, only for a host that is still waking up.
-    //
-    // The service sleeps when idle and its host answers 502 or 503 for the
-    // first moments of a cold start, before the process is listening. Treating
-    // that as a real failure meant the app reported the plan as uncheckable
-    // whenever somebody opened it after a quiet spell -- which is most of the
-    // time. Nothing else is retried: a 4xx is an answer, and repeating a
-    // request that costs money is not a fix for anything.
-    if (reply.status === 502 || reply.status === 503) {
-      await new Promise((resolve) => setTimeout(resolve, coldStartWaitMs));
-      return send(path, token, body);
+    /*
+     * Wait out a host that is still waking up.
+     *
+     * The service sleeps when idle and its host answers 502 or 503 instantly
+     * while nothing is listening. This used to wait four seconds and try once,
+     * which covers almost none of a real cold start -- so the retry written to
+     * survive one failed on exactly the request it existed for, and somebody
+     * was told guidance was unavailable while their own service was starting.
+     *
+     * Nothing else is retried: a 4xx is an answer, and repeating a request
+     * that costs money is not a fix for anything.
+     */
+    if (reply.status !== 502 && reply.status !== 503) {
+      return reply;
     }
 
-    return reply;
+    // Said once, before the first wait, so the overlay can explain the pause
+    // instead of looking hung.
+    onColdStart?.();
+
+    let latest = reply;
+
+    for (const wait of planColdStartWaits()) {
+      await new Promise((resolve) => setTimeout(resolve, wait));
+      latest = await send(path, token, body);
+
+      if (latest.status !== 502 && latest.status !== 503) {
+        return latest;
+      }
+    }
+
+    return latest;
   }
 
   return {
