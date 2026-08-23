@@ -532,16 +532,24 @@ function rejectTarget(
 }
 
 function semanticRejectionReason(semantic: CandidateSemanticMatch) {
-  if (semantic.command.action == null) {
-    // Said in terms of what happened rather than in terms of safety. The old
-    // wording -- "the requested action could not be interpreted safely" --
-    // described a refusal on grounds of danger for what is really "the thing I
-    // found does not look like the thing you asked about", and it fired on most
-    // ordinary phrasings.
+  /*
+   * Say which of the two things went wrong.
+   *
+   * "Nothing on screen matched" was printed whenever the command's verb was
+   * unreadable -- including when something on screen had matched perfectly
+   * well. Asked how to import a document, Toki found the File menu, recorded
+   * `semantic-object:file` in its own evidence, and reported that nothing
+   * matched. A message that contradicts the record underneath it sends
+   * whoever reads it looking in the wrong place.
+   */
+  if (semantic.reasons.includes("command-and-target-share-nothing")) {
     return `nothing on screen matched "${semantic.command.objective}"`;
   }
 
-  if (!semantic.candidateActions.includes(semantic.command.action)) {
+  if (
+    semantic.command.action != null &&
+    !semantic.candidateActions.includes(semantic.command.action)
+  ) {
     return `current evidence does not match the requested action ${semantic.command.action}`;
   }
 

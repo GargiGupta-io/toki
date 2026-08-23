@@ -414,19 +414,46 @@ export function evaluateCandidateSemanticMatch(
    */
   const overlap = sharedDistinctiveWords(command.objective, candidate.label ?? "");
 
-  if (command.action != null && candidateActions.has(command.action)) {
+  /*
+   * A verb this lexicon cannot read is not evidence of a wrong target.
+   *
+   * The lexicon knows thirteen verbs. "How do you import a document in Google
+   * Docs?" contains none of them, so the command's action parsed as null --
+   * and null was treated exactly like a contradiction. The model had answered
+   * "File menu" at 95% confidence, which is precisely where importing lives,
+   * and Toki refused it with "nothing on screen matched", while its own
+   * evidence recorded that the object *had* matched: file.
+   *
+   * The object branch below already gets this right. An object the lexicon
+   * cannot place scores as "not required" and carries on; only a *known*
+   * object that the target contradicts is fatal. The two branches were
+   * describing the same situation and disagreeing about it.
+   *
+   * So absence of evidence is scored, not punished. A known verb that the
+   * target lacks is still a contradiction and still refused -- asking to play
+   * the next song and being handed pause has to keep failing -- and the
+   * correspondence requirement below is what stops "no opinion anywhere" from
+   * accepting anything at all.
+   */
+  const actionMatched =
+    command.action != null && candidateActions.has(command.action);
+
+  if (actionMatched) {
     score += 40;
     reasons.push(`semantic-action:${command.action}`);
   } else if (overlap.length > 0) {
     score += 35;
     reasons.push(`lexical-match:${overlap.slice(0, 3).join("+")}`);
+  } else if (command.action == null) {
+    // Worth what a matched object is worth: with the verb unreadable the
+    // decision rests on the remaining evidence, and that evidence has to be
+    // able to carry it. What keeps this safe is the correspondence check --
+    // this branch alone never accepts anything.
+    score += 30;
+    reasons.push("semantic-action:not-recognised");
   } else {
     accepted = false;
-    reasons.push(
-      command.action == null
-        ? "command-and-target-share-nothing"
-        : `semantic-action-missing:${command.action}`,
-    );
+    reasons.push(`semantic-action-missing:${command.action}`);
   }
 
   if (command.object == null) {
@@ -449,6 +476,29 @@ export function evaluateCandidateSemanticMatch(
   if (accepted && command.action != null && command.object != null) {
     score += 10;
     reasons.push("semantic-action-object-pair");
+  }
+
+  /*
+   * Something has to actually correspond.
+   *
+   * Forgiving an unreadable verb means the branches above can now all say "no
+   * opinion", and a target that relates to the request in no way at all would
+   * sail through on nothing. This is the check that was always meant: you
+   * asked about the quote reply and I found the avatar.
+   *
+   * Any one of the three is enough, because they are three ways of observing
+   * the same thing -- the verb agrees, the words agree, or the object family
+   * agrees. Requiring more than one would be back to demanding that a person's
+   * phrasing and a control's label share a vocabulary, which is the assumption
+   * this whole file keeps having to unlearn.
+   */
+  const objectMatched =
+    command.object != null && candidateObjects.has(command.object);
+  const corresponds = actionMatched || overlap.length > 0 || objectMatched;
+
+  if (accepted && !corresponds) {
+    accepted = false;
+    reasons.push("command-and-target-share-nothing");
   }
 
   return {

@@ -284,3 +284,118 @@ test("filler words alone are not correspondence", () => {
 
   assert.equal(match.accepted, false);
 });
+
+/*
+ * A verb the lexicon cannot read is not evidence of a wrong target.
+ *
+ * Recorded from a real request, with the numbers taken from the app's own
+ * diagnostics export. In Google Docs somebody asked "How do you import a
+ * document in Google Docs?". The model answered "File menu" at 95% confidence
+ * and explained that importing lives there -- which is correct. Toki refused
+ * it and said "nothing on screen matched", while the evidence written beside
+ * that message recorded `semantic-object:file`, meaning something had matched.
+ *
+ * The lexicon knows thirteen verbs and "import" is not among them, so the
+ * command's action parsed as null -- and null was treated exactly like a
+ * contradiction. The object branch had always handled the same situation the
+ * opposite way: an object it could not place scores as "not required" and
+ * carries on. The two branches disagreed about what silence means.
+ */
+
+test("an unreadable verb does not veto a target the evidence supports", () => {
+  const candidate = {
+    id: "vision-model-target",
+    label: "File menu",
+    role: "vision_control",
+    source: "manual",
+    x: 35,
+    y: 159,
+    width: 29,
+    height: 19,
+    metadata: {
+      title:
+        "To import a document in Google Docs, you need to open the File menu where the import option is located.",
+    },
+  };
+
+  const match = evaluateCandidateSemanticMatch(
+    candidate,
+    "how do you import a document in google docs?",
+  );
+
+  assert.equal(match.accepted, true, match.reasons.join(", "));
+  assert.ok(match.reasons.includes("semantic-action:not-recognised"));
+  assert.ok(match.reasons.includes("semantic-object:file"));
+
+  // The grounding gate is applied on top, so silence about the verb has to
+  // leave room for the rest of the evidence to clear it. Verified with the
+  // confidence the model actually returned.
+  const grounding = match.score + 10 + Math.round(0.95 * 10);
+  assert.ok(grounding >= 70, `grounding ${grounding} is below the required 70`);
+});
+
+test("a verb that is read and contradicted is still refused", () => {
+  // The protection this check exists for. Asking to play the next song and
+  // being handed pause has to keep failing, however the rest scores.
+  const match = evaluateCandidateSemanticMatch(
+    {
+      id: "pause",
+      label: "Pause",
+      role: "dom_button",
+      source: "dom",
+      x: 0,
+      y: 0,
+      width: 40,
+      height: 40,
+      metadata: { title: "Pause the current song" },
+    },
+    "play the next song",
+  );
+
+  assert.equal(match.accepted, false);
+  assert.ok(match.reasons.some((reason) => reason.startsWith("semantic-action-missing")));
+});
+
+test("a target that corresponds to nothing is still refused", () => {
+  // Forgiving an unreadable verb means every branch can now say "no opinion",
+  // so something has to require actual correspondence. You asked about the
+  // quote reply and I found the avatar.
+  const match = evaluateCandidateSemanticMatch(
+    {
+      id: "avatar",
+      label: "Profile picture",
+      role: "dom_button",
+      source: "dom",
+      x: 0,
+      y: 0,
+      width: 32,
+      height: 32,
+    },
+    "where is the quote reply option",
+  );
+
+  assert.equal(match.accepted, false);
+  assert.ok(match.reasons.includes("command-and-target-share-nothing"));
+});
+
+test("any one kind of correspondence is enough", () => {
+  // Verb, words, or object family -- three ways of observing the same thing.
+  // Requiring more than one is back to demanding that a person's phrasing and
+  // a control's label share a vocabulary, which is the assumption this file
+  // keeps having to unlearn.
+  const byWords = evaluateCandidateSemanticMatch(
+    {
+      id: "quote",
+      label: "Quote reply",
+      role: "dom_button",
+      source: "dom",
+      x: 0,
+      y: 0,
+      width: 90,
+      height: 24,
+    },
+    "where is the quote reply option",
+  );
+
+  assert.equal(byWords.accepted, true, byWords.reasons.join(", "));
+});
