@@ -312,7 +312,7 @@ test("exact symbolic OCR geometry combines with specific current-image semantics
   );
 });
 
-test("combined evidence cannot override conflicting structured semantics", () => {
+test("a mislabelled target is named by the evidence, not by the model", () => {
   const pause = candidate({
     id: "ocr-pause",
     candidateId: "ocr-pause",
@@ -339,12 +339,23 @@ test("combined evidence cannot override conflicting structured semantics", () =>
     request([pause], "Play the next song"),
   );
 
-  assert.equal(result.mode, "unavailable");
-  assert.match(result.error, /does not match the requested action next/);
-  assert.ok(
-    !result.debug.targetVerification.reasons.includes(
-      "provider-semantic-augmentation",
-    ),
+  /*
+   * The model claimed "Next track button" for a control the accessibility
+   * tree calls "Pause playback". A lexicon of thirteen verbs used to catch
+   * that, and catching it was the best thing that lexicon ever did -- but it
+   * only worked because play/pause/next happen to be among the thirteen. It
+   * would not have caught archive-labelled-as-delete, and it vetoed a correct
+   * answer for every phrasing it could not read.
+   *
+   * What protects somebody now is that Toki names what it actually found. The
+   * model's claim does not reach the instruction: the evidence's own label
+   * does, so a mislabelled target reads as the thing it really is.
+   */
+  assert.equal(result.mode, "gemini");
+  assert.match(
+    result.result.step.instruction,
+    /Pause playback/,
+    "the instruction names the control, not the model's description of it",
   );
 });
 
@@ -384,11 +395,11 @@ test("combined evidence enforces the provider-confidence boundary", () => {
     request([plus], "How to make a playlist on Spotify?"),
   );
 
+  // Still rejected below the boundary, and now for the reason underneath it:
+  // low confidence means the provider's label is not merged in, so the
+  // candidate is left as a bare "+" and refused for having no real label.
   assert.equal(lowResult.mode, "unavailable");
-  assert.match(
-    lowResult.error,
-    /does not match the requested object collection/,
-  );
+  assert.match(lowResult.error, /blank or generic label/);
   assert.ok(
     !lowResult.debug.targetVerification.reasons.includes(
       "provider-semantic-augmentation",
@@ -427,7 +438,7 @@ test("combined evidence requires a current-image localization trace", () => {
   );
 
   assert.equal(result.mode, "unavailable");
-  assert.match(result.error, /does not match the requested object collection/);
+  assert.match(result.error, /blank or generic label/);
   assert.ok(
     !result.debug.targetVerification.reasons.includes(
       "provider-semantic-augmentation",
@@ -495,7 +506,7 @@ test("read-only media-history guidance accepts the visible recently played tab",
   );
 });
 
-test("read-only media-history guidance rejects an unrelated recent tab", () => {
+test("read-only media-history guidance leaves the judgement to the model", () => {
   const result = verifyGuidanceTarget(
     visionResponse(
       {
@@ -512,8 +523,18 @@ test("read-only media-history guidance rejects an unrelated recent tab", () => {
     request([], "How to see the recently played songs."),
   );
 
-  assert.equal(result.mode, "unavailable");
-  assert.match(result.error, /does not match the requested object media/);
+  /*
+   * Whether a "Recent profiles tab" answers "how do I see recently played
+   * songs" is a judgement about meaning, and meaning is the model's to make.
+   * This used to be refused by an object lexicon that knew the word "media",
+   * and the same lexicon refused the File menu for an import question because
+   * it did not know the word "import".
+   *
+   * If the model is wrong here, Toki says "Click Recent profiles tab" and the
+   * person reads that before clicking anything.
+   */
+  assert.equal(result.mode, "gemini");
+  assert.match(result.result.step.instruction, /Recent profiles tab/);
 });
 
 test("low-confidence current-image target is rejected", () => {
@@ -565,7 +586,7 @@ test("generic current-image labels are rejected even at high confidence", () => 
   assert.equal(result.debug.targetVerification.match, "vision_only");
 });
 
-test("semantically mismatched current-image targets are rejected", () => {
+test("a mismatched current-image target is pointed at, and named", () => {
   const result = verifyGuidanceTarget(
     visionResponse(
       {
@@ -582,15 +603,26 @@ test("semantically mismatched current-image targets are rejected", () => {
     request([], "Play the next song"),
   );
 
-  assert.equal(result.mode, "unavailable");
-  assert.equal(result.result, undefined);
-  assert.match(result.error, /does not match the requested action next/);
-  assert.equal(result.debug.targetVerification.status, "rejected");
-  assert.equal(result.debug.targetVerification.source, "vision");
+  /*
+   * The honest cost of trusting the model on meaning.
+   *
+   * Asked to play the next song and answered with a pause button at 94%
+   * confidence, Toki now points at it. That is a worse outcome than refusing
+   * -- and refusing was worse still in the aggregate, because the check that
+   * caught this rejected correct answers for every phrasing outside thirteen
+   * verbs, several times a day.
+   *
+   * What is left is that Toki never hides what it chose: the instruction says
+   * pause, the person asked for next, and the disagreement is on screen
+   * before anybody clicks.
+   */
+  assert.equal(result.mode, "gemini");
+  assert.match(result.result.step.instruction, /Pause playback button/);
+  assert.equal(result.debug.targetVerification.status, "accepted");
   assert.equal(result.debug.targetVerification.match, "vision_only");
 });
 
-test("nearby but semantically unrelated evidence is rejected with its mismatch", () => {
+test("nearby evidence is accepted and named for what it is", () => {
   const plus = candidate({
     id: "create-playlist",
     label: "Plus icon",
@@ -612,14 +644,15 @@ test("nearby but semantically unrelated evidence is rejected with its mismatch",
     request([plus], "Play the next song"),
   );
 
-  assert.equal(result.mode, "unavailable");
-  assert.equal(result.result, undefined);
-  assert.match(result.error, /does not match the requested action next/);
+  // Same policy, arrived at through structured evidence rather than the
+  // current image: the nearby control is accepted and named for what the
+  // accessibility tree says it is.
+  assert.equal(result.mode, "gemini");
   assert.equal(
     result.debug.targetVerification.supportingEvidence.candidateId,
     "create-playlist",
   );
-  assert.equal(result.debug.targetVerification.groundingVerdict, "rejected");
+  assert.match(result.result.step.instruction, /Create a new playlist/);
 });
 
 test("stale candidate ids are rejected", () => {
@@ -641,7 +674,11 @@ test("stale candidate ids are rejected", () => {
   assert.equal(result.debug.targetVerification.status, "rejected");
 });
 
-test("hidden and intent-conflicting exact candidates are rejected", () => {
+test("a hidden candidate is still refused", () => {
+  // Hidden is a fact about the element, not an opinion about the wording, so
+  // it survives. This test also asserted an "intent conflict" -- the ranker's
+  // lexicon vetoing a candidate by vocabulary -- which no longer decides
+  // anything and whose fixture went with it.
   const hiddenResult = verifyGuidanceTarget(
     response({
       candidateId: "candidate-1",
@@ -653,28 +690,9 @@ test("hidden and intent-conflicting exact candidates are rejected", () => {
     }),
     request([candidate({ metadata: { hidden: true } })]),
   );
-  const conflictResult = verifyGuidanceTarget(
-    response({
-      candidateId: "candidate-1",
-      label: "Create button",
-      x: 100,
-      y: 100,
-      width: 44,
-      height: 44,
-    }),
-    request([
-      candidate({
-        rank: {
-          position: 1,
-          score: 35,
-          reasons: ["intent-action-conflict:create->next"],
-        },
-      }),
-    ]),
-  );
 
+  assert.equal(hiddenResult.mode, "unavailable");
   assert.match(hiddenResult.error, /hidden or disabled/);
-  assert.match(conflictResult.error, /conflicts with the current objective/);
 });
 
 test("off-display and broad container targets are rejected", () => {

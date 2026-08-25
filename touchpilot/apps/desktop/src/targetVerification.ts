@@ -133,16 +133,6 @@ function isUnavailableCandidate(candidate: ScreenCandidate) {
   );
 }
 
-function hasIntentConflict(candidate: ScreenCandidate) {
-  return (
-    candidate.rank?.reasons.some(
-      (reason) =>
-        reason.startsWith("intent-action-conflict:") ||
-        reason.startsWith("intent-object-conflict:"),
-    ) ?? false
-  );
-}
-
 function isBroadWeakCandidate(candidate: ScreenCandidate) {
   const nativeRole = String(candidate.metadata?.nativeRole ?? "").toLowerCase();
   const actionRole = /(button|link|menuitem|checkbox|radio|textbox|textfield|tab)/;
@@ -200,9 +190,13 @@ function findSpatialCandidate(
   return candidates
     .filter(
       (candidate) =>
+        // Which candidate the model's box corresponds to is a question about
+        // geometry and about whether the thing is real. The lexicon used to
+        // filter here too, so a control it disapproved of was skipped in
+        // favour of a farther one -- meaning overruling position, in the one
+        // place where position is the whole question.
         hasValidGeometry(candidate, request) &&
         !isUnavailableCandidate(candidate) &&
-        !hasIntentConflict(candidate) &&
         !isBroadWeakCandidate(candidate),
     )
     .map((candidate) => {
@@ -531,38 +525,6 @@ function rejectTarget(
   };
 }
 
-function semanticRejectionReason(semantic: CandidateSemanticMatch) {
-  /*
-   * Say which of the two things went wrong.
-   *
-   * "Nothing on screen matched" was printed whenever the command's verb was
-   * unreadable -- including when something on screen had matched perfectly
-   * well. Asked how to import a document, Toki found the File menu, recorded
-   * `semantic-object:file` in its own evidence, and reported that nothing
-   * matched. A message that contradicts the record underneath it sends
-   * whoever reads it looking in the wrong place.
-   */
-  if (semantic.reasons.includes("command-and-target-share-nothing")) {
-    return `nothing on screen matched "${semantic.command.objective}"`;
-  }
-
-  if (
-    semantic.command.action != null &&
-    !semantic.candidateActions.includes(semantic.command.action)
-  ) {
-    return `current evidence does not match the requested action ${semantic.command.action}`;
-  }
-
-  if (
-    semantic.command.object != null &&
-    !semantic.candidateObjects.includes(semantic.command.object)
-  ) {
-    return `current evidence does not match the requested object ${semantic.command.object}`;
-  }
-
-  return "current evidence does not semantically match the command";
-}
-
 function verifyVisionOnlyTarget(
   response: GuidanceProviderResponse,
   request: GuidanceRequest,
@@ -618,36 +580,28 @@ function verifyVisionOnlyTarget(
     });
   }
 
-  if (!semantic.accepted) {
-    return rejectTarget(response, target, {
-      objective,
-      source: "vision",
-      match: "vision_only",
-      candidate,
-      semantic,
-      groundingScore: semantic.score,
-      reasons: semantic.reasons,
-      reason: semanticRejectionReason(semantic),
-    });
-  }
-
-  const groundingScore = calculateVisionOnlyGroundingScore(
-    semantic,
-    confidence,
-  );
-
-  if (groundingScore < GROUNDING_THRESHOLD) {
-    return rejectTarget(response, target, {
-      objective,
-      source: "vision",
-      match: "vision_only",
-      candidate,
-      semantic,
-      groundingScore,
-      reasons: semantic.reasons,
-      reason: `grounding score ${groundingScore} is below the required ${GROUNDING_THRESHOLD}`,
-    });
-  }
+  /*
+   * Whether this control serves what was asked is the model's judgement.
+   *
+   * It used to be re-decided here, by a lexicon of thirteen verbs and a test
+   * for words shared between the request and the control's label. That is a
+   * worse copy of what the model has already done -- with a fraction of the
+   * vocabulary, and without having seen the screen -- and it broke in both
+   * directions. It vetoed "How do you import a document?" answered correctly
+   * with the File menu, because "import" is not one of the thirteen. It also
+   * passed a box drawn over three lines of a build error, because the check
+   * that would have caught that was about words rather than about what the
+   * thing is.
+   *
+   * The lexicon had been relaxed three times for the same shape of failure
+   * before it was removed. Every new way of phrasing a request was a new way
+   * to break Toki, which is the opposite of what a language model is for.
+   *
+   * The semantic evidence is still computed and still recorded in the debug
+   * trace, because reading it is how these failures get diagnosed. It simply
+   * no longer votes.
+   */
+  const groundingScore = calculateVisionOnlyGroundingScore(semantic, confidence);
 
   const clickPoint = getCenter(target);
   const verifiedTarget = createClickCue(
@@ -801,7 +755,6 @@ export function verifyGuidanceTarget(
         )
       : null;
   const candidate = providerAugmentation?.candidate ?? matchedCandidate;
-  const semantic = providerAugmentation?.semantic ?? baseSemantic;
   const match: VerificationMatch = directCandidate
     ? "candidate_id"
     : candidate
@@ -812,6 +765,20 @@ export function verifyGuidanceTarget(
   if (candidate == null) {
     return verifyVisionOnlyTarget(response, request, inputTarget, objective);
   }
+
+  /*
+   * Evidence about the candidate, gathered once there is certainly one.
+   *
+   * This used to be computed alongside the candidate and could therefore be
+   * null, which the removed semantic gate happened to guard against on its way
+   * to rejecting things. Now that meaning is not decided here, the evidence is
+   * simply collected after the only branch that can leave without a candidate
+   * -- so it always exists, and every reader below can just record it.
+   */
+  const semantic =
+    providerAugmentation?.semantic ??
+    baseSemantic ??
+    evaluateCandidateSemanticMatch(candidate, objective);
 
   if (!hasValidGeometry(candidate, request)) {
     return rejectTarget(response, inputTarget, {
@@ -835,18 +802,6 @@ export function verifyGuidanceTarget(
     });
   }
 
-  if (hasIntentConflict(candidate)) {
-    return rejectTarget(response, inputTarget, {
-      objective,
-      source,
-      match,
-      candidate,
-      semantic,
-      reasons: semantic?.reasons,
-      reason: `candidate ${candidate.id} conflicts with the current objective`,
-    });
-  }
-
   if (isBroadWeakCandidate(candidate)) {
     return rejectTarget(response, inputTarget, {
       objective,
@@ -858,22 +813,16 @@ export function verifyGuidanceTarget(
     });
   }
 
-  if (semantic == null || !semantic.accepted) {
-    return rejectTarget(response, inputTarget, {
-      objective,
-      source,
-      match,
-      candidate,
-      semantic,
-      groundingScore: semantic?.score ?? 0,
-      reasons: semantic?.reasons,
-      reason:
-        semantic == null
-          ? "candidate semantics could not be evaluated"
-          : semanticRejectionReason(semantic),
-    });
-  }
-
+  /*
+   * The candidate-backed path drops its semantic gate for the same reason as
+   * the vision-only path above: meaning is the model's judgement, and a
+   * lexicon that has to be relaxed every time somebody phrases a request
+   * differently was never deciding meaning -- it was deciding vocabulary.
+   *
+   * What survives here is everything about the thing itself: it exists, it is
+   * on screen, it is not hidden or disabled, it is a control rather than a
+   * container, and it has a real label.
+   */
   const resolvedLabel = getResolvedCandidateLabel(candidate);
 
   if (isGenericTargetLabel(resolvedLabel)) {
@@ -890,24 +839,18 @@ export function verifyGuidanceTarget(
   }
 
   const groundedMatch = match as Exclude<VerificationMatch, "vision_only">;
+  /*
+   * Recorded, not enforced.
+   *
+   * The score is mostly the lexicon's opinion of the wording, so gating on it
+   * was the same veto as the one above wearing a number. It stays in the trace
+   * because it is useful when reading a failure back, and it decides nothing.
+   */
   const groundingScore = calculateGroundingScore(
     candidate,
     semantic,
     groundedMatch,
   );
-
-  if (groundingScore < GROUNDING_THRESHOLD) {
-    return rejectTarget(response, inputTarget, {
-      objective,
-      source,
-      match,
-      candidate,
-      semantic,
-      groundingScore,
-      reasons: semantic.reasons,
-      reason: `grounding score ${groundingScore} is below the required ${GROUNDING_THRESHOLD}`,
-    });
-  }
 
   const useCandidateCenter = source !== "ocr";
   const clickPoint = useCandidateCenter
