@@ -68,6 +68,10 @@ test("every gesture cadence and grace period is pinned in one place", () => {
   });
   assert.deepEqual({ ...wristRollLockPolicy }, {
     rollStartDegrees: 70,
+    // Starting and holding are separate numbers: crossing seventy is the
+    // deliberate act, staying above forty-five is what holding still looks
+    // like once a wrist has overshot and settled.
+    rollSustainDegrees: 45,
     rollResetDegrees: 30,
     rollHoldMs: 220,
     untwistHoldMs: 220,

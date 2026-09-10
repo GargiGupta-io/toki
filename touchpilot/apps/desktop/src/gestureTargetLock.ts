@@ -15,6 +15,29 @@ import type { PointPoseClassification } from "./gesturePointing";
 
 export const wristRollLockPolicy = Object.freeze({
   rollStartDegrees: 70,
+  /**
+   * How far the roll has to stay turned once it has started.
+   *
+   * Starting and holding used to be the same number, so the hand had to still
+   * be at the full seventy degrees at the instant the hold elapsed. A wrist
+   * roll is a movement, not a position: it overshoots and settles, and settling
+   * is what a person does when they think they have finished.
+   *
+   * Measured on a failing session -- 340 frames, hand tracked in 93% of them,
+   * pointer live in 62%, and the lock reached `rolling` twenty-three times and
+   * `locked` not once. The rotation reads across one attempt were:
+   *
+   *     72 75 67 63 65 66 62 62 57 53 42 50 50 45 45 43 43 47 47 38 38 43 43
+   *
+   * Two frames at or above seventy, then four hundred and eighty milliseconds
+   * between thirty-eight and sixty-seven, which outlives the interruption
+   * grace. The roll was done and held; the gate was asking for it to still be
+   * accelerating. At forty-five the same attempt locks after 230ms.
+   *
+   * Well above `rollResetDegrees`, so a hand drifting back to rest still ends
+   * the gesture rather than hanging in it.
+   */
+  rollSustainDegrees: 45,
   rollResetDegrees: 30,
   rollHoldMs: 220,
   untwistHoldMs: 220,
@@ -27,6 +50,7 @@ export const wristRollLockPolicy = Object.freeze({
 
 const {
   rollStartDegrees,
+  rollSustainDegrees,
   rollResetDegrees,
   rollHoldMs,
   untwistHoldMs,
@@ -360,11 +384,20 @@ export function advanceWristRollLock({
     };
   }
 
+  /*
+   * Starting a roll and staying in one are different questions.
+   *
+   * Crossing seventy degrees is the deliberate act -- nothing accidental gets
+   * there from a resting hand. Once it has happened, the hand only has to stay
+   * turned, because what follows an overshoot is somebody holding still.
+   */
+  const rollFloor =
+    previousState.pendingRoll == null ? rollStartDegrees : rollSustainDegrees;
   const qualifiesAsRoll =
     pose.label !== "none" &&
     pose.handTrackId === baseline.handTrackId &&
     rotationDegrees != null &&
-    rotationDegrees >= rollStartDegrees;
+    rotationDegrees >= rollFloor;
 
   if (qualifiesAsRoll && pose.sourceFrameId != null && pose.capturedAt != null) {
     return beginOrContinueWristRoll({

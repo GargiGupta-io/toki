@@ -153,6 +153,64 @@ test("one deliberate wrist roll locks the copied pre-roll point", () => {
   assert.equal(result.requests[0].pointer.display.x, lockedX);
 });
 
+test("a roll that overshoots and settles still locks", () => {
+  /*
+   * The failure this exists for, taken from a real session.
+   *
+   * 340 frames, a hand tracked in 93% of them and the pointer live in 62%. The
+   * lock reached `rolling` twenty-three times and `locked` not once. The
+   * rotation across one attempt read:
+   *
+   *     72 75 67 63 65 66 62 62 57 53 42 50 50 45 45 43 43 47 47 38 38 43 43
+   *
+   * Two frames at or above the seventy-degree threshold, then most of a second
+   * between thirty-eight and sixty-seven. Starting and holding were the same
+   * number, so the hand had to still be at the full seventy when the hold
+   * elapsed -- and a wrist roll overshoots and settles, because settling is
+   * what somebody does when they think they have finished.
+   */
+  const startAt = Date.parse("2026-07-15T00:00:00.000Z");
+  const result = runFrames([
+    trackedFrame("point", 1, startAt),
+    trackedFrame("wrist_rolled", 2, startAt + 100, "pointer-hand", 75),
+    trackedFrame("wrist_rolled", 3, startAt + 200, "pointer-hand", 55),
+    trackedFrame("wrist_rolled", 4, startAt + 340, "pointer-hand", 50),
+  ]);
+
+  assert.equal(result.requests.length, 1);
+  assert.equal(result.rollState.lock.phase, "locked");
+  // The peak is what was asked for and what is recorded, not the last reading.
+  assert.ok(result.rollState.lock.roll.rotationDegrees >= 70);
+});
+
+test("settling is not the same as never having rolled", () => {
+  // Below the start threshold throughout, so nothing begins. The looser hold
+  // must not become a looser way in.
+  const startAt = Date.parse("2026-07-15T00:00:00.000Z");
+  const result = runFrames([
+    trackedFrame("point", 1, startAt),
+    trackedFrame("wrist_rolled", 2, startAt + 100, "pointer-hand", 55),
+    trackedFrame("wrist_rolled", 3, startAt + 340, "pointer-hand", 50),
+  ]);
+
+  assert.equal(result.requests.length, 0);
+  assert.equal(result.rollState.lock.phase, "armed");
+});
+
+test("a hand returning to rest ends the roll rather than hanging in it", () => {
+  // Under the sustain floor, so the pending roll is not held open by a hand
+  // that has plainly gone back to pointing.
+  const startAt = Date.parse("2026-07-15T00:00:00.000Z");
+  const result = runFrames([
+    trackedFrame("point", 1, startAt),
+    trackedFrame("wrist_rolled", 2, startAt + 100, "pointer-hand", 75),
+    trackedFrame("wrist_rolled", 3, startAt + 200, "pointer-hand", 20),
+    trackedFrame("wrist_rolled", 4, startAt + 900, "pointer-hand", 20),
+  ]);
+
+  assert.equal(result.requests.length, 0);
+});
+
 test("the roll must begin from an active point", () => {
   const startAt = Date.parse("2026-07-15T00:00:00.000Z");
   const result = runFrames([
