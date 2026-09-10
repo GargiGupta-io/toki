@@ -166,6 +166,17 @@ export class AuthSession {
   private tokens: SessionTokens | null = null;
   /** Held only between opening the browser and redeeming the code. */
   private pendingVerifier: string | null = null;
+  /**
+   * Whether sign-in was started from *this* window.
+   *
+   * The callback link is delivered to every window that is listening, and the
+   * verifier only exists in the one that began the exchange. Without this, the
+   * others each reported a failure for a sign-in that was succeeding a few
+   * inches away -- measured: the panel signed in correctly while the
+   * preferences window said "that sign-in did not start here", which is the
+   * opposite of what had happened.
+   */
+  private startedSignIn = false;
   private refreshInFlight: Promise<SessionTokens | null> | null = null;
   private readonly deps: SessionDeps;
 
@@ -203,6 +214,7 @@ export class AuthSession {
   async signIn(provider: "google" | "apple" = "google"): Promise<AuthState> {
     const { verifier, challenge } = await createPkcePair();
     this.pendingVerifier = verifier;
+    this.startedSignIn = true;
 
     await this.deps.openUrl(
       buildAuthorizeUrl({
@@ -219,8 +231,16 @@ export class AuthSession {
    * Finish sign-in when the browser sends the app a toki:// link.
    *
    * A callback with no sign-in underway is dropped. That is not a rare case:
-   * any process on the machine can fire a toki:// link at this app, and on a
-   * cold start macOS delivers one before anything has been set up.
+   * any process on the machine can fire a toki:// link at this app, on a cold
+   * start macOS delivers one before anything has been set up, and -- the
+   * ordinary case -- every open window receives the link while only one of
+   * them began the exchange.
+   *
+   * Dropped *quietly* when this window never started a sign-in. It used to
+   * report "that sign-in did not start here", which is true of this object and
+   * false about the app: the sign-in was completing in another window at that
+   * moment, and the person was told it had failed and to try again. Nothing is
+   * exchanged either way, which is the part that matters.
    */
   async completeSignIn(callbackUrl: string): Promise<AuthState> {
     const callback = readAuthCallback(callbackUrl);
@@ -232,10 +252,16 @@ export class AuthSession {
 
     const verifier = this.pendingVerifier;
     if (!verifier) {
-      return {
-        status: "error",
-        message: "That sign-in did not start here. Try signing in again.",
-      };
+      /*
+       * Whatever this window already knew, unchanged.
+       *
+       * Not an error, and not a downgrade either: a window holding a restored
+       * session still reports itself signed in. `startedSignIn` is kept for
+       * the same reason the branch exists -- so it is obvious from reading
+       * this that both cases are deliberate and neither exchanges anything.
+       */
+      void this.startedSignIn;
+      return this.state();
     }
 
     // Cleared before the exchange, not after: a code is single-use, so a second

@@ -111,9 +111,18 @@ test("an error from the provider is surfaced, not swallowed", () => {
   assert.equal(result.error, "User said no");
 });
 
-test("a code arriving without a sign-in underway is refused", async () => {
-  // A cold start delivers the link before anything is set up, and a hostile
-  // process can send one at any time. Neither may produce a session.
+test("a code arriving without a sign-in underway is refused, and silently", async () => {
+  /*
+   * A cold start delivers the link before anything is set up, a hostile
+   * process can send one at any time, and -- the ordinary case -- the link
+   * reaches every open window while only one of them began the exchange.
+   * None of them may produce a session.
+   *
+   * Silently, because it used to report "that sign-in did not start here" and
+   * that sentence is true of this object and false about the app. Measured: a
+   * sign-in completed correctly in the panel at 09:41:40 while the preferences
+   * window told the person it had failed and to try again.
+   */
   let exchanged = false;
   const { deps } = makeDeps({
     transport: async () => {
@@ -125,8 +134,25 @@ test("a code arriving without a sign-in underway is refused", async () => {
   const session = new AuthSession(deps);
   const state = await session.completeSignIn("toki://auth/callback?code=stolen");
 
-  assert.equal(state.status, "error");
   assert.equal(exchanged, false, "no exchange without a verifier");
+  // What this window already knew, unchanged. Not a failure it can report.
+  assert.equal(state.status, "signed_out");
+});
+
+test("a bystander window keeps the session it already had", async () => {
+  // The window that did not start the sign-in must not downgrade itself on
+  // the way past: it is signed in, from the store, and nothing has changed.
+  const { deps, saved } = makeDeps({ transport: async () => tokenResponse() });
+  const signer = new AuthSession(deps);
+  await signer.signIn();
+  await signer.completeSignIn("toki://auth/callback?code=abc");
+
+  const bystander = new AuthSession({ ...deps, load: async () => saved[0] });
+  assert.equal((await bystander.restore()).status, "signed_in");
+  assert.equal(
+    (await bystander.completeSignIn("toki://auth/callback?code=abc")).status,
+    "signed_in",
+  );
 });
 
 test("the verifier is sent once and cannot be replayed", async () => {
@@ -148,9 +174,10 @@ test("the verifier is sent once and cannot be replayed", async () => {
   assert.equal(bodies[0].auth_code, "abc");
   assert.ok(bodies[0].code_verifier, "the verifier is presented at redemption");
 
-  // The same link delivered twice must not redeem again.
+  // The same link delivered twice must not redeem again. The second delivery
+  // is not a failure to report either -- the first one worked.
   const replay = await session.completeSignIn("toki://auth/callback?code=abc");
-  assert.equal(replay.status, "error");
+  assert.equal(replay.status, "signed_in");
   assert.equal(bodies.length, 1, "the code is single use");
 });
 
