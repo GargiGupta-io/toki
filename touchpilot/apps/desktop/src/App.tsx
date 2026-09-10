@@ -9,7 +9,6 @@ import {
   createMockWorkflowPlan,
   createRiskyMockGuidance,
   evaluateSafetyPolicy,
-  requiresTargetRevealAcknowledgment,
   validateGuidanceResult,
 } from "@toki/ai";
 import type {
@@ -27,7 +26,6 @@ import type {
   GuidanceResult,
   GuidanceScreenContext,
   GuidanceSession,
-  GuidanceStep,
   GuidanceSuggestion,
   GuidanceTrace,
   GuidanceTraceDetail,
@@ -83,7 +81,6 @@ import {
 import {
   createSingleStepGuidanceTaskPlan,
   getGuidanceLocalizationContext,
-  getGuidanceLocalizationObjective,
 } from "./guidanceTaskPlanning";
 import {
   isSameGestureVisualAnchor,
@@ -161,6 +158,10 @@ import {
 } from "./diagnosticsSettings";
 import { TokiSettingsWindow } from "./TokiSettingsWindow";
 import { verifyGuidanceTarget } from "./targetVerification";
+import {
+  createLocalCandidateGuidance,
+  GUIDANCE_MIN_CONFIDENCE,
+} from "./localCandidateGuidance";
 import { requireScreenCaptureAccess } from "./captureAccess";
 import {
   cameraReframingLabel,
@@ -1665,115 +1666,6 @@ function recordGuidanceSessionResult({
       targetRecord == null ? session.previousTargets : [...session.previousTargets, targetRecord],
     status: allowed && target != null ? "waiting_for_user" : "blocked",
     updatedAt: now,
-  };
-}
-
-const LOCAL_CANDIDATE_MIN_SCORE = 30;
-const LOCAL_OCR_CANDIDATE_MIN_SCORE = 38;
-
-function inferCandidateRisk(candidate: ScreenCandidate): GuidanceStep["risk"] {
-  const label = candidate.label.toLowerCase();
-
-  if (/\b(delete|remove|trash|revoke)\b/.test(label)) {
-    return "delete";
-  }
-
-  if (/\b(pay|payment|purchase|subscribe|checkout)\b/.test(label)) {
-    return "payment";
-  }
-
-  if (/\b(send|submit|publish|post|share)\b/.test(label)) {
-    return "external_send";
-  }
-
-  if (/\b(password|token|secret|security)\b/.test(label)) {
-    return "security_change";
-  }
-
-  if (/\b(permission|privacy|admin|billing|account)\b/.test(label)) {
-    return "permission_change";
-  }
-
-  return "safe_navigation";
-}
-
-function getCandidateScore(candidate: ScreenCandidate): number {
-  return candidate.rank?.score ?? 0;
-}
-
-function isUsableLocalCandidate(candidate: ScreenCandidate): boolean {
-  const score = getCandidateScore(candidate);
-  const isOcrOnly = candidate.source === "ocr" || candidate.role === "ocr_text";
-  const isNativeCandidate = candidate.source === "accessibility";
-  const minScore = isOcrOnly
-    ? LOCAL_OCR_CANDIDATE_MIN_SCORE
-    : isNativeCandidate
-      ? 26
-      : LOCAL_CANDIDATE_MIN_SCORE;
-
-  return score >= minScore;
-}
-
-function createLocalCandidateGuidance(
-  request: GuidanceRequest,
-): GuidanceProviderResponse {
-  const candidates = request.screen.candidates ?? [];
-  const candidate = candidates.find(isUsableLocalCandidate) ?? null;
-
-  if (candidate == null) {
-    const topCandidate = candidates[0];
-    const detail = topCandidate
-      ? ` Top candidate was "${topCandidate.label}" (${topCandidate.source}/${topCandidate.role}) with score ${getCandidateScore(topCandidate)}. Reasons: ${topCandidate.rank?.reasons.join(", ") || "none"}.`
-      : request.screen.candidateError
-        ? ` Candidate source: ${request.screen.candidateSource ?? "unknown"}. ${request.screen.candidateError}`
-        : ` Candidate source: ${request.screen.candidateSource ?? "unknown"}.`;
-
-    return {
-      mode: "unavailable",
-      error: `No high-confidence local target was found.${detail}`,
-      providerName: "local-candidate-ranking",
-    };
-  }
-
-  const confidence = Math.max(
-    0.55,
-    Math.min(0.92, getCandidateScore(candidate) / 70),
-  );
-  const risk = inferCandidateRisk(candidate);
-  const result: GuidanceResult = {
-    mode: "guide",
-    summary: `Local screen candidate selected for: ${getGuidanceLocalizationObjective(request)}`,
-    step: {
-      instruction: `Click ${candidate.label}.`,
-      target: {
-        candidateId: candidate.id,
-        label: candidate.label,
-        x: candidate.x,
-        y: candidate.y,
-        width: candidate.width,
-        height: candidate.height,
-      },
-      confidence,
-      risk,
-      requiresConfirmation: requiresTargetRevealAcknowledgment(risk),
-    },
-  };
-  const validation = validateGuidanceResult(result);
-
-  if (!validation.valid) {
-    return {
-      mode: "unavailable",
-      error: "Local candidate produced an invalid guidance target.",
-      validation,
-      providerName: "local-candidate-ranking",
-    };
-  }
-
-  return {
-    mode: "real",
-    result,
-    validation,
-    providerName: "local-candidate-ranking",
   };
 }
 
@@ -4624,7 +4516,7 @@ function OverlayWindowApp() {
         beginTraceStage("validation", "Applying schema and safety validation.");
         const nextSafetyDecision = evaluateSafetyPolicy({
           provider: providerResponse,
-          minConfidence: 0.7,
+          minConfidence: GUIDANCE_MIN_CONFIDENCE,
         });
         const providerValidationPassed = providerResponse.validation?.valid ?? false;
         const acceptedGuidanceResult = getAcceptedGuidanceResult(
@@ -4781,7 +4673,7 @@ function OverlayWindowApp() {
       beginTraceStage("validation", "Applying schema and safety validation.");
       const nextSafetyDecision = evaluateSafetyPolicy({
         provider: providerResponse,
-        minConfidence: 0.7,
+        minConfidence: GUIDANCE_MIN_CONFIDENCE,
       });
       const mockGuidanceAllowed =
         nextSafetyDecision.action === "allow" ||
