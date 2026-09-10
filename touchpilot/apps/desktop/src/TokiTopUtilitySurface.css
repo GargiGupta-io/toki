@@ -242,19 +242,89 @@
  * The state is binary and almost always the same. A word repeated forever
  * stops being read and only costs room.
  */
-.toki-top-utility__activity {
-  width: 7px;
-  height: 7px;
+.toki-top-utility__window-actions .toki-top-utility__activity {
+  /*
+   * Bigger than a status dot needs to be, because it is now also a control.
+   * Seven pixels is a legible mark and an unhittable target.
+   */
+  width: 10px;
+  height: 10px;
+  padding: 0;
+  border: 0;
   border-radius: 50%;
-  background: var(--live);
-  box-shadow: 0 0 8px rgba(255, 255, 255, 0.35);
+  /* The creature's own colour, so the swatch and the thing it paints match. */
+  background: var(--dot, var(--live));
+  box-shadow: 0 0 8px color-mix(in srgb, var(--dot, #fff) 45%, transparent);
   font-size: 0;
   color: transparent;
+  cursor: pointer;
+  transition:
+    box-shadow 140ms ease,
+    transform 140ms ease;
 }
 
-.toki-top-utility__activity[data-paused="true"] {
-  background: var(--ink-faint);
+/* Only the button form is pressable; in peek mode this is still a plain mark. */
+.toki-top-utility__window-actions span.toki-top-utility__activity {
+  cursor: default;
+}
+
+.toki-top-utility__window-actions .toki-top-utility__activity:hover,
+.toki-top-utility__window-actions .toki-top-utility__activity:focus-visible,
+.toki-top-utility__window-actions .toki-top-utility__activity[aria-expanded="true"] {
+  outline: none;
+  transform: scale(1.25);
+  box-shadow: 0 0 12px color-mix(in srgb, var(--dot, #fff) 70%, transparent);
+}
+
+/*
+ * Paused reads as unlit, not as a different colour.
+ *
+ * Draining the colour would make "paused" and "you picked grey" look the same.
+ * The hue stays and the light goes out.
+ */
+.toki-top-utility__window-actions .toki-top-utility__activity[data-paused="true"] {
+  background: color-mix(in srgb, var(--dot, #fff) 32%, transparent);
   box-shadow: none;
+}
+
+/*
+ * The colours, as a row rather than a menu.
+ *
+ * Four swatches, the same four the introduction offers -- a wheel makes
+ * somebody stop and design something, and this is a choice to point at on the
+ * way past.
+ */
+.toki-colour-choices {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--step) * 1.25);
+  padding: calc(var(--step) * 0.75) calc(var(--step) * 1.75);
+}
+
+.toki-colour-choices button {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--dot);
+  cursor: pointer;
+  /* The ring is drawn outside the swatch so the colour is never covered by the
+     thing marking it. */
+  box-shadow: 0 0 0 0 var(--ink);
+  transition:
+    box-shadow 140ms ease,
+    transform 140ms ease;
+}
+
+.toki-colour-choices button:hover,
+.toki-colour-choices button:focus-visible {
+  outline: none;
+  transform: scale(1.12);
+}
+
+.toki-colour-choices button[data-selected="true"] {
+  box-shadow: 0 0 0 2px var(--panel, #08090b), 0 0 0 4px var(--ink);
 }
 
 /*
@@ -293,8 +363,15 @@
   height: 15px;
 }
 
-.toki-top-utility__window-actions button:hover,
-.toki-top-utility__window-actions button:focus-visible {
+/*
+ * Red means "this ends Toki", so only the quit glyph gets it. Excluding the
+ * other two by name is deliberate: a new control added here should have to say
+ * what its hover means rather than inheriting a warning.
+ */
+.toki-top-utility__window-actions
+  button:not(.toki-top-utility__upgrade, .toki-top-utility__activity):hover,
+.toki-top-utility__window-actions
+  button:not(.toki-top-utility__upgrade, .toki-top-utility__activity):focus-visible {
   color: #ff5f57;
   /*
    * The glyph itself lights, and nothing is drawn around it.
@@ -713,4 +790,117 @@ button.toki-row:disabled {
 
 @media (prefers-reduced-motion: reduce) {
   .toki-top-utility,
+}
+
+/*
+ * The way to pay, in the corner people already look at.
+ *
+ * It sits beside Quit because that corner is the one constant on this panel,
+ * and because the plan used to live one window away, behind the gear, on a tab
+ * -- so anybody who never opened that window never learned there was a paid
+ * tier at all.
+ *
+ * Monochrome, like everything else here. The reference for this control is a
+ * green pill, and green is exactly what this panel does not have: one accent
+ * exists and it means "live". A second colour that only means "spend money"
+ * would be the loudest thing on the surface and the least often useful.
+ */
+.toki-top-utility__window-actions .toki-top-utility__upgrade {
+  width: auto;
+  height: auto;
+  border: 0;
+  padding: calc(var(--step) * 0.3) calc(var(--step) * 0.9);
+  border-radius: 999px;
+  background: var(--raise);
+  color: var(--ink-dim);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.toki-top-utility__window-actions .toki-top-utility__upgrade:hover,
+.toki-top-utility__window-actions .toki-top-utility__upgrade:focus-visible {
+  /* Not the red glow the quit button uses. That colour means "this ends Toki". */
+  background: var(--raise-hover);
+  color: var(--live);
+  filter: none;
+  outline: none;
+}
+
+.toki-top-utility__window-actions .toki-top-utility__upgrade:disabled {
+  cursor: default;
+  color: var(--ink-faint);
+}
+
+/*
+ * The badge form: a plan that was granted rather than bought, so there is
+ * nothing behind it to open. It says the same word in the same shape and does
+ * not pretend to be pressable.
+ */
+.toki-top-utility__window-actions span.toki-top-utility__upgrade {
+  cursor: default;
+}
+
+/*
+ * Typing, for when speaking is not on offer.
+ *
+ * A quiet room, a loud one, or a word speech recognition keeps hearing as
+ * something else. The field is the same width as the talk button under it and
+ * shares its shape, because the two are the same act: one instruction, one way
+ * in.
+ */
+.toki-text-command {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: calc(var(--step) * 0.75);
+  width: 100%;
+  padding: calc(var(--step) * 0.5) calc(var(--step) * 0.75)
+    calc(var(--step) * 0.5) calc(var(--step) * 1.5);
+  border-radius: 999px;
+  background: var(--raise);
+}
+
+.toki-text-command input {
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 1.5;
+  outline: none;
+}
+
+.toki-text-command input::placeholder {
+  color: var(--ink-faint);
+}
+
+.toki-text-command button {
+  padding: calc(var(--step) * 0.4) calc(var(--step) * 1.1);
+  border: 0;
+  border-radius: 999px;
+  background: var(--live);
+  color: #08090b;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.toki-text-command button:hover,
+.toki-text-command button:focus-visible {
+  outline: none;
+  filter: brightness(1.08);
+}
+
+/* Full width under both, so a message about the field is not squeezed into the
+   column the field happens to occupy. */
+.toki-text-command small {
+  grid-column: 1 / -1;
+  padding: 0 calc(var(--step) * 0.75) calc(var(--step) * 0.25);
+  color: var(--ink-dim);
+  font-size: 11px;
+  line-height: 1.45;
 }

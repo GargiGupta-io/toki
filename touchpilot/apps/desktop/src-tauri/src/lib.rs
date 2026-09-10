@@ -22,7 +22,17 @@ mod macos_overlay;
 
 static VOICE_SHORTCUT_HELD: AtomicBool = AtomicBool::new(false);
 static OVERLAY_GUIDANCE_SURFACE: AtomicBool = AtomicBool::new(false);
-const NATIVE_VOICE_KEY_POLL_MS: u64 = 35;
+/// How often the talk key is looked at.
+///
+/// This reads the current state of a modifier rather than watching for events,
+/// so a press that begins and ends between two looks is invisible. That was
+/// harmless while the only question was "is it being held"; it stopped being
+/// harmless once a tap had to be noticed, because an ordinary tap is 60 to
+/// 100 ms and 35 ms of blindness is a large fraction of it.
+///
+/// The call itself is a single cheap query, so looking more often costs
+/// essentially nothing and makes the hold respond sooner too.
+const NATIVE_VOICE_KEY_POLL_MS: u64 = 20;
 const NATIVE_CURSOR_POLL_MS: u64 = 50;
 const NATIVE_CLICK_POLL_MS: u64 = 25;
 
@@ -114,6 +124,18 @@ enum OverlayCommandPayload {
     EndCircleSelect,
 }
 
+/// Told to the notch panel, which is the only window that can take a keystroke.
+///
+/// The overlay is transparent and click-through by design, so it cannot hold a
+/// text field: focusing it would put a keyboard trap over the whole screen. The
+/// panel under the notch is an ordinary window and already takes focus, so the
+/// typing box lives there.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OpenTextCommandPayload {
+    source: &'static str,
+}
+
 /// What holding the keys currently means.
 ///
 /// Two things, on two chords, decided here so that neither can start the other.
@@ -131,6 +153,47 @@ enum ShortcutMode {
     Voice,
     /// Command with Right Option. Draw a loop around something.
     Circle,
+}
+
+/// The longest a press of the talk key can be and still be a tap.
+///
+/// Nothing anybody says fits in a quarter of a second, so a hold this short was
+/// never speech -- it used to start a recording and submit it, and the empty
+/// result was refused a moment later. That makes a tap free to mean something
+/// else.
+const TALK_TAP_MAX_MS: u128 = 250;
+
+/// How long the second tap of a pair has to arrive, measured release to release.
+///
+/// Long enough to be comfortable, short enough that two deliberate separate
+/// taps are not read as one gesture.
+const TALK_DOUBLE_TAP_WINDOW_MS: u128 = 500;
+
+/// What letting go of the talk key meant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TalkRelease {
+    /// Held long enough to be speech. Send what was said.
+    Submit,
+    /// Too short to be speech. Throw the recording away and remember the tap.
+    Tap,
+    /// The second tap of a pair. Throw this recording away too, and open the
+    /// typing box.
+    DoubleTap,
+}
+
+/// Whether a release was speech, a tap, or the second half of a double tap.
+///
+/// `since_previous_tap_ms` is the gap from the previous tap's release to this
+/// one's, and is absent when there was no previous tap.
+fn classify_talk_release(held_ms: u128, since_previous_tap_ms: Option<u128>) -> TalkRelease {
+    if held_ms >= TALK_TAP_MAX_MS {
+        return TalkRelease::Submit;
+    }
+
+    match since_previous_tap_ms {
+        Some(gap) if gap <= TALK_DOUBLE_TAP_WINDOW_MS => TalkRelease::DoubleTap,
+        _ => TalkRelease::Tap,
+    }
 }
 
 /// The mode a moment from now, given the keys and the mode now.
@@ -3101,6 +3164,23 @@ fn emit_overlay_command(app: &tauri::AppHandle, payload: OverlayCommandPayload) 
     }
 }
 
+/// Open the typing box, and put the panel where it can be typed into.
+///
+/// The panel is shown and focused first: a text field in a window that is not
+/// key takes no keystrokes, and somebody who has just double-tapped is already
+/// typing.
+fn open_text_command(app: &tauri::AppHandle, source: &'static str) {
+    show_settings_window(app);
+
+    if let Err(error) = app.emit_to(
+        "settings",
+        "toki://open-text-command",
+        OpenTextCommandPayload { source },
+    ) {
+        eprintln!("failed to open the typing box: {error}");
+    }
+}
+
 #[cfg(target_os = "macos")]
 fn start_native_voice_key_monitor(app: tauri::AppHandle) {
     if !macos_listen_event_is_trusted() {
@@ -3116,6 +3196,10 @@ fn start_native_voice_key_monitor(app: tauri::AppHandle) {
 
     thread::spawn(move || {
         let mut mode = ShortcutMode::Idle;
+        // When the current hold began, and when the last tap ended. Both are
+        // needed to tell speech from a tap, and one tap from two.
+        let mut voice_started_at: Option<Instant> = None;
+        let mut last_tap_at: Option<Instant> = None;
 
         loop {
             thread::sleep(Duration::from_millis(NATIVE_VOICE_KEY_POLL_MS));
@@ -3141,10 +3225,50 @@ fn start_native_voice_key_monitor(app: tauri::AppHandle) {
                         // was said in the meantime would act on half a thought.
                         eprintln!("toki shortcut: Command added, listening cancelled");
                         emit_overlay_command(&app, OverlayCommandPayload::StopVoiceListening);
+                        last_tap_at = None;
                     } else {
-                        eprintln!("toki shortcut: Right Option released");
-                        emit_overlay_command(&app, OverlayCommandPayload::SubmitVoiceListening);
+                        let released_at = Instant::now();
+                        let held_ms = voice_started_at
+                            .map(|started| released_at.duration_since(started).as_millis())
+                            .unwrap_or(u128::MAX);
+                        let since_previous_tap_ms = last_tap_at
+                            .map(|tapped| released_at.duration_since(tapped).as_millis());
+
+                        match classify_talk_release(held_ms, since_previous_tap_ms) {
+                            TalkRelease::Submit => {
+                                eprintln!("toki shortcut: Right Option released");
+                                emit_overlay_command(
+                                    &app,
+                                    OverlayCommandPayload::SubmitVoiceListening,
+                                );
+                                last_tap_at = None;
+                            }
+                            TalkRelease::Tap => {
+                                // Nothing is sent. A quarter of a second holds
+                                // no sentence, and this may be the first half
+                                // of a double tap.
+                                eprintln!("toki shortcut: Right Option tapped");
+                                emit_overlay_command(
+                                    &app,
+                                    OverlayCommandPayload::StopVoiceListening,
+                                );
+                                last_tap_at = Some(released_at);
+                            }
+                            TalkRelease::DoubleTap => {
+                                eprintln!("toki shortcut: Right Option tapped twice, typing");
+                                emit_overlay_command(
+                                    &app,
+                                    OverlayCommandPayload::StopVoiceListening,
+                                );
+                                open_text_command(&app, "hotkey");
+                                // Spent. A third tap starts a new pair rather
+                                // than opening the box again.
+                                last_tap_at = None;
+                            }
+                        }
                     }
+
+                    voice_started_at = None;
                 }
                 ShortcutMode::Circle => {
                     eprintln!("toki shortcut: circle finished");
@@ -3155,6 +3279,8 @@ fn start_native_voice_key_monitor(app: tauri::AppHandle) {
 
             match next {
                 ShortcutMode::Voice => {
+                    voice_started_at = Some(Instant::now());
+
                     if !VOICE_SHORTCUT_HELD.swap(true, Ordering::SeqCst) {
                         eprintln!("toki shortcut: Right Option pressed");
                         emit_overlay_command(
@@ -5165,9 +5291,10 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::{
-        describe_send_failure, is_right_option_pressed, metadata_from_screenshot,
-        next_shortcut_mode, require_macos_screen_capture_trust, should_retry_send, to_gemini_schema,
-        ShortcutMode,
+        classify_talk_release, describe_send_failure, is_right_option_pressed,
+        metadata_from_screenshot, next_shortcut_mode, require_macos_screen_capture_trust,
+        should_retry_send, to_gemini_schema, ShortcutMode, TalkRelease, TALK_DOUBLE_TAP_WINDOW_MS,
+        TALK_TAP_MAX_MS,
     };
     use std::io::Read as _;
     use std::net::{TcpListener, TcpStream};
@@ -5393,6 +5520,41 @@ mod tests {
         // What carries meaning survives.
         assert_eq!(converted["properties"]["confidence"]["type"], "number");
         assert_eq!(converted["properties"]["steps"]["items"]["type"], "string");
+    }
+
+    /// Telling speech from a tap, and one tap from two.
+    ///
+    /// A quick press used to start a recording and submit it; the empty result
+    /// was refused a moment later, so the gesture already meant nothing. That
+    /// is what makes it free to mean "open the typing box" instead.
+    #[test]
+    fn a_held_key_is_speech_and_two_taps_are_typing() {
+        // Anything anybody actually says outlasts the tap window.
+        assert_eq!(classify_talk_release(900, None), TalkRelease::Submit);
+        assert_eq!(
+            classify_talk_release(TALK_TAP_MAX_MS, None),
+            TalkRelease::Submit
+        );
+
+        // A first tap sends nothing and waits.
+        assert_eq!(classify_talk_release(80, None), TalkRelease::Tap);
+
+        // A second one inside the window is the gesture.
+        assert_eq!(classify_talk_release(80, Some(200)), TalkRelease::DoubleTap);
+        assert_eq!(
+            classify_talk_release(80, Some(TALK_DOUBLE_TAP_WINDOW_MS)),
+            TalkRelease::DoubleTap
+        );
+
+        // Too slow is two separate taps, not one gesture.
+        assert_eq!(
+            classify_talk_release(80, Some(TALK_DOUBLE_TAP_WINDOW_MS + 1)),
+            TalkRelease::Tap
+        );
+
+        // A held press after a tap is still speech. Somebody who tapped by
+        // accident and then spoke must be heard, not handed a text box.
+        assert_eq!(classify_talk_release(900, Some(120)), TalkRelease::Submit);
     }
 
     /// Two things on two chords, so that neither can start the other.

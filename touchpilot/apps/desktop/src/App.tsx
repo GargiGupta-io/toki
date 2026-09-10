@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { emitTo, listen } from "@tauri-apps/api/event";
 import { cursorPosition, getCurrentWindow } from "@tauri-apps/api/window";
@@ -151,13 +151,14 @@ import type {
   ViewportMetrics,
 } from "./overlayGeometry";
 import { createGuidanceProviderAdapter } from "./guidanceProvider";
-import { createTokiApiClient } from "./tokiApiClient";
+import { createTokiApiClient, type AccountState } from "./tokiApiClient";
 import {
   loadDiagnosticsSettings,
   normalizeDiagnosticsSettings,
 } from "./diagnosticsSettings";
 import { TokiSettingsWindow } from "./TokiSettingsWindow";
 import { verifyGuidanceTarget } from "./targetVerification";
+import { describeTypedCommand, readTypedCommand } from "./textCommand";
 import { blobIdlePolicy, isBlobResting } from "./blobIdleVisibility";
 import {
   createLocalCandidateGuidance,
@@ -204,7 +205,12 @@ import { TokiCreatureLayer } from "./TokiCreatureLayer";
 import { TokiTopUtilitySurface } from "./TokiTopUtilitySurface";
 import { TokiPermissionNotch } from "./TokiPermissionNotch";
 import { TokiFirstRun } from "./TokiFirstRun";
-import { readFirstRun, isFirstRunVisible, type FirstRunColourId } from "./firstRun";
+import {
+  readFirstRun,
+  rememberColour,
+  isFirstRunVisible,
+  type FirstRunColourId,
+} from "./firstRun";
 import { hueShiftFor, rotateHue } from "./creatureColour";
 import { idleCreatureColour } from "./BlobPuck";
 import { arrivalAt, idleArrival, type ArrivalState } from "./creatureArrival";
@@ -383,6 +389,10 @@ type OverlayCommand =
   | { type: "open-permission-notch" }
   | { type: "submit-voice-listening" }
   | { type: "stop-voice-listening" }
+  // A sentence typed in the panel rather than spoken. It joins the pipeline
+  // where a finished transcript would, so nothing downstream can tell them
+  // apart -- which is the point.
+  | { type: "submit-text-command"; text: string }
   // Command with Right Option. Its own chord, so that circling and speaking
   // cannot be started by the same key and then have to be told apart.
   | { type: "start-circle-select" }
@@ -5538,6 +5548,48 @@ function OverlayWindowApp() {
     await submitActiveVoiceCapture();
   }
 
+  /**
+   * A sentence somebody typed, entering where a finished transcript does.
+   *
+   * Everything from here on is the same code that runs after speech: the same
+   * pending command, the same routing, the same answer to an offer if one is
+   * open. Nothing downstream is told which way the words arrived, and nothing
+   * downstream should care.
+   *
+   * The microphone is not touched. Typing exists precisely for the times it
+   * cannot be -- a quiet room, a loud one, or a word that speech recognition
+   * keeps hearing as something else.
+   */
+  function acceptTypedCommand(input: string) {
+    const command = readTypedCommand(input);
+
+    if (command.status !== "ready") {
+      return;
+    }
+
+    const traceId = createGuidanceTraceId();
+    const now = new Date().toISOString();
+    const pendingCommand: VoiceCommandRequest = {
+      text: command.text,
+      source: "typed",
+      createdAt: now,
+      traceId,
+    };
+    const typedVoiceRuntime: VoiceRuntimeState = {
+      ...voiceRuntimeRef.current,
+      enabled: false,
+      status: "command_ready",
+      activationSource: "typed",
+      // Final the moment it is submitted: there is no partial result to wait
+      // for when the words were typed.
+      transcript: { text: command.text, isFinal: true, updatedAt: now, traceId },
+      pendingCommand,
+      error: undefined,
+    };
+    voiceRuntimeRef.current = typedVoiceRuntime;
+    setVoiceRuntime(typedVoiceRuntime);
+  }
+
   async function submitActiveVoiceCapture() {
     if (voiceCapturePhaseRef.current === "starting") {
       return;
@@ -6315,6 +6367,11 @@ function OverlayWindowApp() {
         await submitVoiceListening();
         return;
       }
+
+      if (event.payload.type === "submit-text-command") {
+        acceptTypedCommand(event.payload.text);
+        return;
+      }
     })
       .then((cleanup) => {
         unlistenCommand = cleanup;
@@ -6672,6 +6729,42 @@ function SettingsWindowApp() {
   const firstRunSessionRef = useRef<AuthSession | null>(null);
   const [firstRunAuth, setFirstRunAuth] = useState<AuthState>(signedOut);
 
+  /**
+   * What the service says this account is entitled to.
+   *
+   * Null while unknown -- signed out, offline, or not asked yet -- and the
+   * upgrade button is offered in that case. Being unable to reach the service
+   * is not evidence that somebody is on the paid plan, and hiding the way to
+   * pay because a request failed is the wrong way round.
+   *
+   * The whole snapshot rather than a boolean, because being paid and having
+   * somewhere to manage the payment are different facts. A subscription
+   * granted directly in the database is real -- it entitles -- and has no
+   * Stripe customer behind it, so there is no billing page to open.
+   */
+  const [account, setAccount] = useState<AccountState | null>(null);
+  const entitled = account?.entitled ?? null;
+  const [upgradeBusy, setUpgradeBusy] = useState(false);
+  /**
+   * The service was asleep when we asked it.
+   *
+   * The host suspends after fifteen minutes idle and takes up to a minute to
+   * come back, and the button that is waiting for it said "Opening…" the whole
+   * time with nothing to distinguish a slow start from a dead one. Measured on
+   * a real attempt: sign-in finished at 09:41:40 and the checkout call then
+   * had a cold start in front of it, so the browser opened long after the
+   * person had given up watching.
+   */
+  const [serviceWaking, setServiceWaking] = useState(false);
+  /**
+   * Somebody pressed Upgrade while signed out.
+   *
+   * Checkout needs an account, so the press turns into a sign-in and this
+   * remembers what it was for. Without it they would come back from the browser
+   * signed in, having pressed Upgrade, with nothing upgraded and no explanation.
+   */
+  const wantsUpgradeRef = useRef(false);
+
   useEffect(() => {
     const session = createAuthSession();
     firstRunSessionRef.current = session;
@@ -6685,6 +6778,173 @@ function SettingsWindowApp() {
       void stopping.then((stop) => stop()).catch(() => undefined);
     };
   }, []);
+
+  const refreshEntitlement = useCallback(async () => {
+    const session = firstRunSessionRef.current;
+
+    if (session == null || firstRunAuth.status !== "signed_in") {
+      setAccount(null);
+      return null;
+    }
+
+    const next = await createTokiApiClient({
+      endpoint: import.meta.env.VITE_TOKI_GUIDANCE_ENDPOINT,
+      session,
+      onColdStart: () => setServiceWaking(true),
+    }).account();
+
+    // A failed read leaves it unknown rather than claiming "free": the button
+    // stays offered either way, and nothing else reads this.
+    setAccount(next);
+    // Whatever it was doing, it is not waking now.
+    setServiceWaking(false);
+    return next;
+  }, [firstRunAuth.status]);
+
+  useEffect(() => {
+    void refreshEntitlement().catch(() => undefined);
+  }, [refreshEntitlement]);
+
+  /** Opens whichever Stripe page the account needs, in the browser. */
+  const openStripe = useCallback(
+    async (page: "checkout" | "portal") => {
+      const session = firstRunSessionRef.current;
+
+      if (session == null) {
+        return;
+      }
+
+      const client = createTokiApiClient({
+        endpoint: import.meta.env.VITE_TOKI_GUIDANCE_ENDPOINT,
+        session,
+        onColdStart: () => setServiceWaking(true),
+      });
+      const result =
+        page === "checkout"
+          ? await client.startCheckout()
+          : await client.manageSubscription();
+
+      if ("url" in result) {
+        const { openUrl } = await import("@tauri-apps/plugin-opener");
+        await openUrl(result.url);
+      }
+    },
+    [],
+  );
+
+  const openCheckout = useCallback(() => openStripe("checkout"), [openStripe]);
+  const openBillingPortal = useCallback(() => openStripe("portal"), [openStripe]);
+
+  /**
+   * One press, whatever state the account is in.
+   *
+   * Signed in: straight to Stripe. Signed out: sign in first and then carry on
+   * to Stripe by itself, because "Upgrade" that silently turns into "Sign in"
+   * and stops there is a button that did not do what it said.
+   */
+  async function pressUpgrade() {
+    const session = firstRunSessionRef.current;
+
+    if (session == null || upgradeBusy) {
+      return;
+    }
+
+    setUpgradeBusy(true);
+    try {
+      if (firstRunAuth.status !== "signed_in") {
+        wantsUpgradeRef.current = true;
+        setFirstRunAuth(await session.signIn());
+        return;
+      }
+
+      // Somebody already paying does not want to buy it again. The same press
+      // takes them to the plan they have -- when there is one to take them to.
+      await (entitled === true ? openBillingPortal() : openCheckout());
+    } catch {
+      // Nothing to say here that the settings window does not say better. The
+      // button returns to its resting state and the plan is unchanged.
+    } finally {
+      setUpgradeBusy(false);
+      setServiceWaking(false);
+    }
+  }
+
+  // Carrying on where the sign-in interrupted, once it finishes.
+  useEffect(() => {
+    if (!wantsUpgradeRef.current || firstRunAuth.status !== "signed_in") {
+      return;
+    }
+
+    wantsUpgradeRef.current = false;
+    setUpgradeBusy(true);
+    void refreshEntitlement()
+      .then((account) => (account?.entitled === true ? null : openCheckout()))
+      .catch(() => undefined)
+      .finally(() => setUpgradeBusy(false));
+  }, [firstRunAuth.status, refreshEntitlement, openCheckout]);
+
+  /*
+   * The typing box, opened by double-tapping the talk key.
+   *
+   * Its state lives here rather than in the surface because the thing that
+   * opens it is a keystroke caught in Rust, and the surface is unmounted
+   * whenever the panel is hidden.
+   */
+  /*
+   * The creature's colour, chosen from the panel rather than only during the
+   * introduction. Held here because the swatches live in this window and the
+   * creature lives in the overlay, which is a separate window and has to be
+   * told.
+   */
+  const [creatureColour, setCreatureColour] = useState<FirstRunColourId>(
+    () => readFirstRun().colour,
+  );
+
+  function chooseCreatureColour(colour: FirstRunColourId) {
+    setCreatureColour(colour);
+    rememberColour(colour);
+    emitTo("overlay", "toki://creature-colour", { colour }).catch(
+      () => undefined,
+    );
+  }
+
+  const [textCommandOpen, setTextCommandOpen] = useState(false);
+  const [textCommandDraft, setTextCommandDraft] = useState("");
+  const [textCommandError, setTextCommandError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+
+    void listen("toki://open-text-command", () => {
+      setTextCommandDraft("");
+      setTextCommandError(null);
+      setTextCommandOpen(true);
+    })
+      .then((stop) => {
+        unlisten = stop;
+      })
+      .catch(() => undefined);
+
+    return () => unlisten?.();
+  }, []);
+
+  function submitTextCommand() {
+    const command = readTypedCommand(textCommandDraft);
+
+    if (command.status !== "ready") {
+      setTextCommandError(describeTypedCommand(command));
+      return;
+    }
+
+    emitTo("overlay", "toki://overlay-command", {
+      type: "submit-text-command",
+      text: command.text,
+    } satisfies OverlayCommand).catch(() => undefined);
+
+    setTextCommandOpen(false);
+    setTextCommandDraft("");
+    setTextCommandError(null);
+  }
 
   useEffect(() => {
     void invoke<PermissionSnapshot>("permission_snapshot")
@@ -7076,6 +7336,70 @@ function SettingsWindowApp() {
           cameraPermission={gestureRuntime.camera.permission}
           cameraError={gestureRuntime.camera.error ?? null}
           idleStatusText={idleStatusText}
+          textCommand={{
+            open: textCommandOpen,
+            draft: textCommandDraft,
+            error: textCommandError,
+            onDraftChange: (value) => {
+              setTextCommandDraft(value);
+              // Cleared as soon as they start fixing it. A message about the
+              // last attempt sitting under the one being typed is noise.
+              setTextCommandError(null);
+            },
+            onSubmit: submitTextCommand,
+            onDismiss: () => {
+              setTextCommandOpen(false);
+              setTextCommandError(null);
+            },
+          }}
+          upgrade={
+            /*
+              Present in every state, saying whichever thing is true.
+              
+              This used to disappear once the account was entitled, which meant
+              a paying customer had no route to their own billing from the
+              panel at all -- and the one person guaranteed to be entitled is
+              whoever set the subscription up, so the control was invisible to
+              exactly the people checking it existed. Absent is also the worst
+              possible answer to "where is it": nothing on screen distinguishes
+              "you already have this" from "it is broken".
+              
+              Null only when there is no service to buy anything from.
+            */
+            !import.meta.env.VITE_TOKI_GUIDANCE_ENDPOINT?.trim()
+              ? null
+              : {
+                  label: upgradeBusy
+                    ? // Said in the one word the corner has room for. A wait
+                      // that names its cause stops reading as a dead button.
+                      serviceWaking
+                      ? "Waking…"
+                      : "Opening…"
+                    : entitled === true
+                      ? "Pro"
+                      : "Upgrade to Pro",
+                  busy: upgradeBusy,
+                  /*
+                    Nothing to press when there is nowhere to go.
+                    
+                    A subscription granted straight in the database entitles
+                    and has no Stripe customer behind it, so the billing page
+                    it would open does not exist. The request comes back an
+                    error and the press does nothing at all -- which is worse
+                    than a badge, because a button that looks alive and answers
+                    nothing reads as a broken app rather than as a plan with
+                    nothing to manage.
+                  */
+                  onUpgrade:
+                    entitled === true && account?.hasBillingAccount !== true
+                      ? null
+                      : () => void pressUpgrade(),
+                }
+          }
+          creatureColour={{
+            colour: creatureColour,
+            onChoose: chooseCreatureColour,
+          }}
           onOpenSettings={() => {
             void invoke("open_settings_window").catch(() => undefined);
           }}

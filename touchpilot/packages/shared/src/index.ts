@@ -934,7 +934,19 @@ export type VoiceRuntimeStatus =
   | "cancelled"
   | "error";
 
-export type VoiceActivationSource = "settings" | "debug" | "gesture" | "hotkey";
+/**
+ * How a command reached Toki.
+ *
+ * "typed" is not speech and never touches the microphone: it is a sentence
+ * somebody wrote in the panel. It joins the same pipeline at the point a
+ * finished transcript would, so everything downstream treats the two alike.
+ */
+export type VoiceActivationSource =
+  | "settings"
+  | "debug"
+  | "gesture"
+  | "hotkey"
+  | "typed";
 
 export type VoiceTranscript = {
   text: string;

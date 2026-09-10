@@ -164,6 +164,27 @@ export function writeFirstRun(
 }
 
 /**
+ * Change the creature's colour and leave every other decision alone.
+ *
+ * The colour is asked for once during the introduction, which is the right
+ * moment to ask and the wrong moment to be the only one -- somebody who picked
+ * blue in their first thirty seconds should not have to replay an introduction
+ * to change their mind.
+ *
+ * Written through the state that is already stored rather than from a fresh
+ * one, because `writeFirstRun` derives "has the introduction been completed"
+ * from the step it is handed. Passing a made-up state here would recolour the
+ * creature and start the introduction again on the next launch.
+ */
+export function rememberColour(
+  colour: FirstRunColourId,
+  storage: Pick<Storage, "getItem" | "setItem"> | null =
+    globalThis.localStorage ?? null,
+): void {
+  writeFirstRun({ ...readFirstRun(storage), colour }, storage);
+}
+
+/**
  * Forget that the introduction ever happened.
  *
  * A first run that can only happen once cannot be checked without wiping the

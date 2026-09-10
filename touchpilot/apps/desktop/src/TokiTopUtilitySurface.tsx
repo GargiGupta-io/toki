@@ -12,6 +12,8 @@ import {
 } from "./TokiIcons";
 import type { CameraPermissionState, CameraStreamStatus } from "@toki/shared";
 
+import { firstRunColours, findColour, type FirstRunColourId } from "./firstRun";
+
 import type { TokiTopStatusModel, TopUtilityMode } from "./topUtility";
 import "./TokiTopUtilitySurface.css";
 
@@ -43,6 +45,65 @@ export type UtilityAccount = {
   onUpgrade: () => void;
   onManage: () => void;
   onRefresh: () => void;
+};
+
+/**
+ * The typing box: a command written instead of spoken.
+ *
+ * It lives here rather than on the overlay because the overlay is transparent
+ * and click-through by design. Focusing it to catch a keystroke would put a
+ * keyboard trap across the whole screen; this panel is an ordinary window that
+ * already takes focus.
+ */
+export type UtilityTextCommand = {
+  open: boolean;
+  draft: string;
+  /** Shown under the field. Null while there is nothing wrong. */
+  error: string | null;
+  onDraftChange: (value: string) => void;
+  onSubmit: () => void;
+  onDismiss: () => void;
+};
+
+/**
+ * The creature's colour, changed from the dot that already stands for it.
+ *
+ * The dot has always meant "Toki is awake". Painting it the creature's own
+ * colour costs nothing -- awake is still the lit state and paused is still the
+ * dim one -- and it turns a piece of read-only status into the one control
+ * where somebody would look for this: the thing on screen that *is* the
+ * creature, in miniature.
+ */
+export type UtilityColour = {
+  colour: FirstRunColourId;
+  onChoose: (colour: FirstRunColourId) => void;
+};
+
+/**
+ * The way to pay, where somebody would look for it.
+ *
+ * The plan lived one window away, behind the gear, on a tab. Anyone who never
+ * opened that window never saw that Toki had a paid tier at all.
+ */
+export type UtilityUpgrade = {
+  /**
+   * Exactly what the corner says, including while it is working.
+   *
+   * The surface used to substitute its own "Opening…" whenever `busy` was set,
+   * which meant the caller could not say anything more useful about a wait it
+   * knew more about than this does -- a service that has to be woken takes the
+   * better part of a minute, and "Opening…" for a minute reads as broken.
+   */
+  label: string;
+  busy: boolean;
+  /**
+   * Null when the label is a fact rather than an offer.
+   *
+   * Somebody whose subscription was granted rather than bought has nothing to
+   * manage: there is no Stripe customer, so there is no billing page. The word
+   * "Pro" is still worth saying; a button that answers nothing is not.
+   */
+  onUpgrade: (() => void) | null;
 };
 
 /** The things configured once and then forgotten. */
@@ -97,6 +158,9 @@ export function TokiTopUtilitySurface({
   cameraPermission,
   cameraError,
   idleStatusText,
+  textCommand,
+  upgrade,
+  creatureColour,
   onVoicePressStart,
   onVoicePressEnd,
   onRefreshCapture,
@@ -120,6 +184,12 @@ export function TokiTopUtilitySurface({
   cameraPermission: CameraPermissionState;
   cameraError: string | null;
   idleStatusText: string;
+  /** The typing box. Closed unless somebody asked for it. */
+  textCommand: UtilityTextCommand;
+  /** Null only when there is no service at all to buy anything from. */
+  upgrade: UtilityUpgrade | null;
+  /** The creature's colour, and how to change it. */
+  creatureColour: UtilityColour;
   onVoicePressStart: () => void;
   onVoicePressEnd: () => void;
   onRefreshCapture: () => void;
@@ -137,6 +207,17 @@ export function TokiTopUtilitySurface({
 }) {
   const expanded = mode === "expanded";
   const shellRef = useRef<HTMLElement | null>(null);
+  const [colourOpen, setColourOpen] = useState(false);
+
+  // A panel that collapses while its swatches are open would reopen showing
+  // them, over whatever the person went back to doing.
+  useEffect(() => {
+    if (!expanded) {
+      setColourOpen(false);
+    }
+  }, [expanded]);
+
+  const chosen = findColour(creatureColour.colour);
 
   // How far the camera housing reaches down over this panel.
   //
@@ -156,7 +237,16 @@ export function TokiTopUtilitySurface({
       .catch(() => undefined);
   }, []);
 
-  useFittedHeight(shellRef, expanded, status?.mode, isPaused, cameraGesturesEnabled);
+  useFittedHeight(
+    shellRef,
+    expanded,
+    status?.mode,
+    isPaused,
+    cameraGesturesEnabled,
+    textCommand.open,
+    textCommand.error,
+    colourOpen,
+  );
 
   const visibleStatus =
     status ??
@@ -205,12 +295,48 @@ export function TokiTopUtilitySurface({
           <small>{visibleStatus.message}</small>
         </span>
         <span className="toki-top-utility__window-actions">
-          <span
-            className="toki-top-utility__activity"
-            data-paused={isPaused}
-            role="img"
-            aria-label={isPaused ? "Paused" : "Active"}
-          />
+          {expanded && upgrade != null && (
+            /*
+              Next to Quit, because that is the corner people already look at,
+              and because it is the only spot on this panel that is present in
+              every mode. It is a button and reads as one: nothing about the
+              plan changes until Stripe is open in a browser.
+            */
+            upgrade.onUpgrade == null ? (
+              <span className="toki-top-utility__upgrade" data-static="true">
+                {upgrade.label}
+              </span>
+            ) : (
+              <button
+                type="button"
+                className="toki-top-utility__upgrade"
+                onClick={upgrade.onUpgrade}
+                disabled={upgrade.busy}
+              >
+                {upgrade.label}
+              </button>
+            )
+          )}
+          {expanded ? (
+            <button
+              type="button"
+              className="toki-top-utility__activity"
+              style={{ "--dot": chosen.hex } as React.CSSProperties}
+              data-paused={isPaused}
+              aria-haspopup="true"
+              aria-expanded={colourOpen}
+              aria-label={`Toki is ${isPaused ? "paused" : "active"}. Colour: ${chosen.label}. Change it.`}
+              onClick={() => setColourOpen((open) => !open)}
+            />
+          ) : (
+            <span
+              className="toki-top-utility__activity"
+              style={{ "--dot": chosen.hex } as React.CSSProperties}
+              data-paused={isPaused}
+              role="img"
+              aria-label={isPaused ? "Paused" : "Active"}
+            />
+          )}
           {expanded && (
             <button type="button" onClick={onQuit} aria-label="Quit Toki">
               <PowerIcon />
@@ -233,6 +359,41 @@ export function TokiTopUtilitySurface({
         </div>
       ) : expanded ? (
         <div className="toki-top-utility__expanded">
+          {colourOpen && (
+            /*
+              A row in the panel rather than a menu floating out of it.
+              
+              The window is sized to exactly what is inside it, so anything
+              positioned outside the flow is clipped by the window's own edge --
+              a dropdown hanging below the header would simply not be there.
+              Laid out as a row, the panel grows to hold it.
+            */
+            <div
+              className="toki-colour-choices"
+              role="radiogroup"
+              aria-label="Toki's colour"
+            >
+              {firstRunColours.map((option) => (
+                <button
+                  key={option.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={option.id === creatureColour.colour}
+                  data-selected={option.id === creatureColour.colour}
+                  aria-label={option.label}
+                  title={option.label}
+                  style={{ "--dot": option.hex } as React.CSSProperties}
+                  onClick={() => {
+                    creatureColour.onChoose(option.id);
+                    // Closed on choosing. The creature changes in the notch as
+                    // it is pressed, so the row has said everything it can.
+                    setColourOpen(false);
+                  }}
+                />
+              ))}
+            </div>
+          )}
+          {textCommand.open && <TextCommandField command={textCommand} />}
           <button
             className="toki-talk"
             type="button"
@@ -305,6 +466,52 @@ export function TokiTopUtilitySurface({
         </div>
       ) : null}
     </section>
+  );
+}
+
+/**
+ * A command typed rather than spoken.
+ *
+ * Enter sends and Escape closes, because those are the two things a text field
+ * that appeared over somebody's work has to answer for. Focused on open --
+ * whoever double-tapped is already typing, and a field they have to click first
+ * would eat the first few words.
+ */
+function TextCommandField({ command }: { command: UtilityTextCommand }) {
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    inputRef.current?.focus();
+    inputRef.current?.select();
+  }, []);
+
+  return (
+    <form
+      className="toki-text-command"
+      onSubmit={(event) => {
+        event.preventDefault();
+        command.onSubmit();
+      }}
+    >
+      <input
+        ref={inputRef}
+        type="text"
+        value={command.draft}
+        placeholder="Type what you want Toki to do"
+        aria-label="Type a command for Toki"
+        spellCheck={false}
+        autoComplete="off"
+        onChange={(event) => command.onDraftChange(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") {
+            event.preventDefault();
+            command.onDismiss();
+          }
+        }}
+      />
+      <button type="submit">Send</button>
+      {command.error != null && <small role="alert">{command.error}</small>}
+    </form>
   );
 }
 
