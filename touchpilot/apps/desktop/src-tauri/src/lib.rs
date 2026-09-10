@@ -1090,9 +1090,65 @@ if CommandLine.arguments.count > 1 {
 var errors: [String] = []
 var candidates: [AccessibilityCandidate] = []
 var visitedCount = 0
-let maxCandidates = 120
-let maxVisited = 800
-let maxDepth = 8
+
+/*
+ * How far down the tree the screen actually is.
+ *
+ * The depth limit used to be 8, which is a guess about the shape of a native
+ * window and wrong about every web page. Measured on Firefox showing a course
+ * page: the browser's own controls -- tabs, toolbar, close buttons -- sit at
+ * depth 3 to 7, and the first control belonging to the page is at depth 10.
+ * The quiz answers the person was looking at were at depth 28. Of 213 labelled
+ * on-screen elements, 58 were reachable within depth 8, and all 58 were
+ * browser chrome.
+ *
+ * So the probe reported "Webex", "Close tab" and a list of tab titles as the
+ * entire screen, for a question about the page. That is not a ranking problem
+ * or a prompt problem. The controls were never collected, so nothing later in
+ * the pipeline could have chosen them.
+ *
+ * The visit budget is the honest limiter -- it bounds the work -- and the walk
+ * is breadth-first so that budget spreads across the window rather than diving
+ * one branch. Depth is kept only as a guard against a tree that cycles.
+ *
+ * Walking a whole tree costs little: measured across eight running apps, an
+ * uncapped walk took 5 ms (Wispr Flow, 8 elements) to 164 ms (Word, 113), and
+ * Firefox's full 1,523-element tree took 23 ms. The old budget was not buying
+ * speed. It was buying blindness.
+ */
+let maxCandidates = 240
+let maxVisited = 4000
+let maxDepth = 40
+
+/*
+ * A clock, because a count is not a budget.
+ *
+ * The cost of reading one element varies by fifteen times between
+ * applications: measured, Firefox answers about 65 elements per millisecond
+ * and Microsoft Word about 0.7. A limit of four thousand elements is 60 ms of
+ * one and six seconds of the other, and six seconds in front of somebody
+ * waiting is not a budget, it is a hang.
+ *
+ * So the walk stops when it runs out of time, whatever it has managed to
+ * collect. Every measured application finished far inside this -- 5 ms to
+ * 164 ms for a whole tree -- which is the point: this should never fire, and
+ * when it does the answer is partial rather than late.
+ */
+let walkDeadline = Date().addingTimeInterval(1.2)
+
+/*
+ * Where the window is, so the budget is not spent off the edge of it.
+ *
+ * A carousel keeps the slides either side of the visible one in the tree at
+ * coordinates like x = -19161. They are real elements with real labels, and
+ * they are not on the screen: nobody can be told to click one. Collecting them
+ * filled the candidate budget with answers that could never be right.
+ *
+ * Null until the windows are known, and a null bounds filters nothing -- a
+ * window that will not report its own frame must not silently discard the
+ * whole screen.
+ */
+var screenBounds = CGRect.null
 
 /*
  * Menus are never the screen.
@@ -1183,6 +1239,19 @@ func sizeAttribute(_ element: AXUIElement, _ attribute: CFString) -> CGSize? {
   return size
 }
 
+/// Whether an element is anywhere the person can actually see it.
+///
+/// Kept deliberately loose: intersecting the window is enough. Deciding what is
+/// scrolled out of view or covered by something else is a judgement this probe
+/// cannot make, and guessing at it would drop real controls. This only rejects
+/// what is nowhere near the window at all.
+func isOnScreen(_ position: CGPoint, _ size: CGSize) -> Bool {
+  if screenBounds.isNull || screenBounds.isEmpty {
+    return true
+  }
+  return screenBounds.intersects(CGRect(origin: position, size: size))
+}
+
 func elementArrayAttribute(_ element: AXUIElement, _ attribute: CFString) -> [AXUIElement] {
   guard let values = copyAttribute(element, attribute) as? [AXUIElement] else {
     return []
@@ -1247,6 +1316,13 @@ func walk(fromWindows windows: [AXUIElement]) {
       return
     }
 
+    // Checked in batches so asking the time does not become the cost being
+    // measured.
+    if visitedCount % 16 == 0 && Date() > walkDeadline {
+      errors.append("native Accessibility ran out of time after \(visitedCount) elements")
+      return
+    }
+
     visitedCount += 1
 
     let role = stringAttribute(element, kAXRoleAttribute as CFString)
@@ -1273,7 +1349,8 @@ func walk(fromWindows windows: [AXUIElement]) {
       position.x.isFinite,
       position.y.isFinite,
       size.width.isFinite,
-      size.height.isFinite
+      size.height.isFinite,
+      isOnScreen(position, size)
     {
       candidates.append(
         AccessibilityCandidate(
@@ -1344,6 +1421,17 @@ if windows.isEmpty {
   errors.append("no window is visible for \(app.localizedName ?? "the app"); it may be minimized or showing nothing")
   emit()
   exit(0)
+}
+
+for window in windows {
+  if
+    let position = pointAttribute(window, kAXPositionAttribute as CFString),
+    let size = sizeAttribute(window, kAXSizeAttribute as CFString),
+    size.width > 0,
+    size.height > 0
+  {
+    screenBounds = screenBounds.union(CGRect(origin: position, size: size))
+  }
 }
 
 walk(fromWindows: windows)
