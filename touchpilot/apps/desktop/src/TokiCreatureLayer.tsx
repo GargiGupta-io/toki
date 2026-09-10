@@ -18,10 +18,22 @@ import "./TokiCreatureLayer.css";
 type TokiCreatureLayerProps = {
   state: TokiCreatureState;
   target: TargetBox | null;
+  /**
+   * The cursor has been still for a while and nothing is happening, so the
+   * creature gets out of the way until it moves again.
+   *
+   * Opacity only. The creature is drawn exactly as it always was -- this
+   * decides whether it is on screen, not what it looks like.
+   */
+  resting?: boolean;
   children: ReactNode;
 };
 
-export function TokiCreatureLayer({ state, children }: TokiCreatureLayerProps) {
+export function TokiCreatureLayer({
+  state,
+  resting = false,
+  children,
+}: TokiCreatureLayerProps) {
   return (
     <div
       className="toki-creature-layer"
@@ -36,6 +48,7 @@ export function TokiCreatureLayer({ state, children }: TokiCreatureLayerProps) {
       data-gesture-phase={state.gesture.phase}
       data-gesture-active={state.gesture.active ? "true" : "false"}
       data-reason={state.reason}
+      data-resting={resting ? "true" : "false"}
       aria-hidden="true"
     >
       {children}

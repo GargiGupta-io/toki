@@ -158,6 +158,7 @@ import {
 } from "./diagnosticsSettings";
 import { TokiSettingsWindow } from "./TokiSettingsWindow";
 import { verifyGuidanceTarget } from "./targetVerification";
+import { blobIdlePolicy, isBlobResting } from "./blobIdleVisibility";
 import {
   createLocalCandidateGuidance,
   GUIDANCE_MIN_CONFIDENCE,
@@ -2265,6 +2266,15 @@ function OverlayWindowApp() {
     useState<ClickAwareRuntimeState>(() => createDefaultClickAwareRuntimeState());
   const [viewport, setViewport] = useState<ViewportMetrics>(() => getViewportMetrics());
   const [pointerShadow, setPointerShadow] = useState<PointerShadowPosition | null>(null);
+  /**
+   * When the cursor last moved, and whether the creature has gone quiet.
+   *
+   * The time is a ref rather than state because it changes on every pointer
+   * event and nothing renders differently for it -- only crossing the threshold
+   * does, and that is what the flag below is.
+   */
+  const lastCursorMoveAtRef = useRef<number>(Date.now());
+  const [blobResting, setBlobResting] = useState(false);
   const [gestureVisualAnchor, setGestureVisualAnchor] =
     useState<GestureVisualAnchor | null>(null);
   const [gesturePointerLock, setGesturePointerLock] =
@@ -2839,6 +2849,35 @@ function OverlayWindowApp() {
 
     return () => cancelAnimationFrame(frame);
   }, [arrivalStartedAt]);
+
+  /*
+   * Letting the creature rest.
+   *
+   * It follows the cursor, so a cursor that has not moved for a few seconds
+   * means it is sitting on top of somebody's work saying nothing. Checked on a
+   * slow interval rather than a timer per movement: the only question is
+   * whether the threshold has been crossed, and half a second of lateness in
+   * *leaving* is invisible. Coming back is immediate, and happens where the
+   * cursor event arrives rather than here.
+   *
+   * The decision itself is in blobIdleVisibility, where the rule that matters
+   * can be read and tested: it may only rest when nothing is happening.
+   */
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setBlobResting(
+        isBlobResting({
+          overlayState,
+          stillForMs: Date.now() - lastCursorMoveAtRef.current,
+          hasAcceptedGuidance,
+          isArriving: arrival.phase !== "idle",
+          isGesturePointing: gesturePointerShadow != null,
+        }),
+      );
+    }, 500);
+
+    return () => window.clearInterval(timer);
+  }, [overlayState, hasAcceptedGuidance, arrival.phase, gesturePointerShadow]);
 
   const tokiCreatureState = getTokiCreatureState({
     overlayState,
@@ -5739,6 +5778,17 @@ function OverlayWindowApp() {
       updateTopUtility(position);
 
       /*
+       * The creature comes back the instant the cursor does.
+       *
+       * Set here rather than waiting for the next check, because this is the
+       * event somebody would be watching for: they moved the mouse and the
+       * thing that follows it should already be on its way, not up to half a
+       * second later.
+       */
+      lastCursorMoveAtRef.current = Date.now();
+      setBlobResting((resting) => (resting ? false : resting));
+
+      /*
        * The same cursor stream feeds the circle, when the trackpad is the one
        * drawing. Fed from here rather than from a listener of its own so there
        * is one source of cursor truth; two would drift by a frame and put the
@@ -6457,6 +6507,14 @@ function OverlayWindowApp() {
   return (
     <main
       className={`overlay-shell is-${stateMeta[overlayState].tone}`}
+      // The fade durations come from the same policy the timer reads, so the
+      // animation and the decision cannot drift apart.
+      style={
+        {
+          "--toki-blob-rest-ms": `${blobIdlePolicy.fadeOutMs}ms`,
+          "--toki-blob-wake-ms": `${blobIdlePolicy.fadeInMs}ms`,
+        } as React.CSSProperties
+      }
       data-creature-mode={tokiCreatureState.mode}
       data-creature-anchor={tokiCreatureState.anchor}
       data-creature-tone={tokiCreatureState.tone}
@@ -6537,6 +6595,7 @@ function OverlayWindowApp() {
       <TokiCreatureLayer
         state={tokiCreatureState}
         target={hasAcceptedGuidance ? activeTarget : null}
+        resting={blobResting}
       >
         <TokiPointerExplanationCard
           explanation={pointerExplanation}

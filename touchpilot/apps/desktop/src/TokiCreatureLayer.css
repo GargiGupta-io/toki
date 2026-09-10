@@ -5,4 +5,30 @@
   user-select: none;
   contain: layout style paint;
   z-index: 6;
+
+  /*
+   * Resting, when the cursor has been still and nothing is happening.
+   *
+   * Opacity and nothing else. The creature is drawn exactly as it always was;
+   * this only decides whether it is on screen. Leaving is slow enough to read
+   * as leaving, and coming back is nearly immediate -- a slow return would read
+   * as the app lagging behind the mouse rather than as an animation.
+   *
+   * Durations come from blobIdlePolicy, which is also what the timer uses, so
+   * the fade and the decision cannot drift apart.
+   */
+  opacity: 1;
+  transition: opacity var(--toki-blob-wake-ms, 140ms) ease-out;
+}
+
+.toki-creature-layer[data-resting="true"] {
+  opacity: 0;
+  transition: opacity var(--toki-blob-rest-ms, 600ms) ease-in;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toki-creature-layer,
+  .toki-creature-layer[data-resting="true"] {
+    transition-duration: 0ms;
+  }
 }
