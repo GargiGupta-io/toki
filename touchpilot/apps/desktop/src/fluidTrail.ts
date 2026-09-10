@@ -117,13 +117,24 @@ export const fluidTrailPolicy = Object.freeze({
    *     radius   drawn width
    *     0.024      34px          too thick; it read as a smear
    *     0.012      26px
-   *     0.010      24px   <- this, the creature's diameter while it is active
+   *     0.010      24px          the creature's own diameter
+   *     0.008     ~19px   <- this
    *     0.006      14px          thinner than the thing making it
    *
-   * The creature is 22px at rest and 24-25px while listening or guiding, which
-   * is the whole time this exists.
+   * Matching the creature's width was the rule for a long time, on the grounds
+   * that it is the only width that is not arbitrary. It is a good rule and it
+   * made the ribbon slightly heavier than it needed to be: the creature is a
+   * solid object and the trail is a mark it leaves, and a mark as thick as the
+   * thing making it reads as a smear rather than as a line. Thinner, the loop
+   * is easier to see *through*, which matters because it is drawn over
+   * somebody's work.
+   *
+   * This one number is interpolated between the two measured rows either side
+   * rather than measured itself -- the drawn width is where a gaussian's tail
+   * crosses the alpha threshold, so it is not linear in the radius and ~19px is
+   * an estimate, not a measurement.
    */
-  splatRadius: 0.010,
+  splatRadius: 0.008,
 
   /** How hard each push moves the fluid. Low, for the same reason. */
   splatForce: 350,

@@ -209,12 +209,19 @@ test("the trail runs long enough for the colour to actually be gone", () => {
   );
 });
 
-test("the ribbon is the width of the creature that draws it", () => {
-  // Measured on a straight stroke: 0.010 draws 24px, which is the creature's
-  // diameter while it is listening or guiding -- the whole time this exists.
-  // Any other width reads as arbitrary.
-  assert.ok(fluidTrailPolicy.splatRadius <= 0.012);
-  assert.ok(fluidTrailPolicy.splatRadius >= 0.008);
+test("the ribbon is a mark, not a smear", () => {
+  /*
+   * Measured on a straight stroke: 0.024 draws 34px, 0.012 draws 26px, 0.010
+   * draws 24px and 0.006 draws 14px.
+   *
+   * It used to sit at 0.010 -- the creature's own diameter -- on the reasoning
+   * that matching the thing drawing it is the only width that is not
+   * arbitrary. That is a good rule, and a mark as thick as the object leaving
+   * it still reads as a smear. The bounds are what matter: thick enough to be
+   * a line over somebody's work, thin enough to see through.
+   */
+  assert.ok(fluidTrailPolicy.splatRadius <= 0.010);
+  assert.ok(fluidTrailPolicy.splatRadius >= 0.006);
 });
 
 test("the fluid is fed from one path, and it is the creature's", () => {
