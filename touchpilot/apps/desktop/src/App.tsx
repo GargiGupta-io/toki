@@ -159,6 +159,7 @@ import {
 import { TokiSettingsWindow } from "./TokiSettingsWindow";
 import { verifyGuidanceTarget } from "./targetVerification";
 import { describeTypedCommand, readTypedCommand } from "./textCommand";
+import { buildGuidanceLabel } from "./guidanceLabels";
 import { blobIdlePolicy, isBlobResting } from "./blobIdleVisibility";
 import {
   createLocalCandidateGuidance,
@@ -7455,6 +7456,19 @@ function SettingsWindowApp() {
   );
 }
 
+/**
+ * Whether this build keeps labelled examples, decided when it is compiled.
+ *
+ * Written as a direct comparison against `import.meta.env` so Vite substitutes
+ * the literal and the whole feature folds out of a release bundle -- verified
+ * by building with the flag empty and finding no trace of it. Not a setting:
+ * "Open Debug" is a permanent item in the tray menu of every build, so the
+ * panel this lives in is reachable by anyone who downloads the app.
+ */
+const labellingBuild =
+  import.meta.env.VITE_TOKI_LABELLING === "1" ||
+  import.meta.env.VITE_TOKI_LABELLING === "true";
+
 function DebugWindowApp() {
   const [snapshot, setSnapshot] = useState<DebugSnapshot>(() =>
     createEmptyDebugSnapshot(),
@@ -7463,6 +7477,54 @@ function DebugWindowApp() {
   const [guidanceTesterVerdict, setGuidanceTesterVerdict] = useState<
     "untested" | "useful" | "wrong"
   >("untested");
+  /**
+   * How many judgements have been kept, and what went wrong keeping the last.
+   *
+   * Shown next to the buttons because a control that silently records is a
+   * control nobody trusts is recording. The count is the whole feedback: it
+   * goes up, so the press landed.
+   */
+  const [labelCount, setLabelCount] = useState<number | null>(null);
+  const [labelError, setLabelError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!labellingBuild) {
+      return;
+    }
+
+    void invoke<number>("guidance_label_count")
+      .then(setLabelCount)
+      .catch(() => undefined);
+  }, []);
+
+  /**
+   * Keep the judgement somebody just made.
+   *
+   * Refused rather than recorded for anything that is not a real decision
+   * about a real screen -- mock guidance, a fixture, a request with no goal.
+   * Said out loud when it is refused, because a button that appears to work
+   * and quietly keeps nothing is worse than one that does nothing.
+   */
+  function recordVerdict(verdict: "useful" | "wrong") {
+    setGuidanceTesterVerdict(verdict);
+
+    const label = buildGuidanceLabel({
+      snapshot,
+      verdict,
+      recordedAt: new Date().toISOString(),
+      enabled: labellingBuild,
+    });
+
+    if (label == null) {
+      setLabelError("Not a real decision, so nothing was kept.");
+      return;
+    }
+
+    setLabelError(null);
+    void invoke<number>("append_guidance_label", { label })
+      .then(setLabelCount)
+      .catch((error) => setLabelError(String(error)));
+  }
   const [voiceProbe, setVoiceProbe] = useState<VoiceCapabilityProbe | null>(null);
   const [voiceProbeStatus, setVoiceProbeStatus] = useState<
     "idle" | "probing" | "requesting" | "ready" | "unsupported" | "error"
@@ -9479,6 +9541,7 @@ function DebugWindowApp() {
                   {formatTargetBox(target)}
                 </strong>
               </div>
+              {labellingBuild && (
               <div>
                 <span>Tester verdict</span>
                 <div className="debug-verdict-controls">
@@ -9487,13 +9550,20 @@ function DebugWindowApp() {
                       key={verdict}
                       type="button"
                       data-active={guidanceTesterVerdict === verdict}
-                      onClick={() => setGuidanceTesterVerdict(verdict)}
+                      onClick={() => recordVerdict(verdict)}
                     >
                       {verdict}
                     </button>
                   ))}
                 </div>
+                <small className="debug-muted">
+                  {labelError ??
+                    (labelCount == null
+                      ? "Judgements are kept for later comparison."
+                      : `${labelCount} judgement${labelCount === 1 ? "" : "s"} kept.`)}
+                </small>
               </div>
+              )}
             </div>
             {snapshot.guidanceProviderMode === "mock" ? (
               <p className="debug-muted">

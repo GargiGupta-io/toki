@@ -2889,6 +2889,68 @@ fn append_toki_debug_history(
     write_private_file_atomically(history_path, body.as_bytes())
 }
 
+/**
+ * Where the labelled examples live.
+ *
+ * Beside the diagnostics rather than inside them, and deliberately not subject
+ * to the rolling window the history uses. The history is a record of the last
+ * few minutes and is meant to be overwritten; this is the opposite -- every row
+ * is a judgement somebody made by hand about whether Toki was right, and the
+ * whole value of the file is that it accumulates. Discarding the oldest rows
+ * would throw away the earliest evidence of how the app behaved, which is
+ * exactly what a later comparison needs.
+ */
+fn toki_guidance_labels_path(directory: &std::path::Path) -> PathBuf {
+    directory.join("guidance-labels.ndjson")
+}
+
+/// Append one labelled example, and say how many are now kept.
+///
+/// Appended rather than rewritten: the file only grows, and reading it back to
+/// rewrite it would get slower for exactly as long as the file is useful.
+#[tauri::command]
+fn append_guidance_label(
+    app: tauri::AppHandle,
+    label: serde_json::Value,
+) -> Result<usize, String> {
+    use std::io::Write as _;
+
+    let directory = toki_debug_export_directory(&app)?;
+    let path = toki_guidance_labels_path(&directory);
+    let line = serde_json::to_string(&label)
+        .map_err(|error| format!("failed to encode the label: {error}"))?;
+
+    let mut file = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .map_err(|error| format!("failed to open the label file: {error}"))?;
+    writeln!(file, "{line}").map_err(|error| format!("failed to keep the label: {error}"))?;
+    drop(file);
+
+    // Set every time rather than only on creation: a file that exists with the
+    // wrong mode is the case worth fixing, and this costs nothing.
+    set_private_file_permissions(&path)?;
+
+    Ok(fs::read_to_string(&path)
+        .unwrap_or_default()
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .count())
+}
+
+/// How many labelled examples are stored, without creating anything.
+#[tauri::command]
+fn guidance_label_count(app: tauri::AppHandle) -> Result<usize, String> {
+    let path = toki_guidance_labels_path(&toki_debug_export_directory_path(&app)?);
+
+    Ok(fs::read_to_string(path)
+        .unwrap_or_default()
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .count())
+}
+
 fn toki_debug_capture_path(directory: &std::path::Path) -> Option<PathBuf> {
     ["latest-capture.png", "latest-capture.jpg"]
         .into_iter()
@@ -5246,6 +5308,8 @@ pub fn run() {
             quit_toki,
             set_top_utility_height,
             open_settings_window,
+            append_guidance_label,
+            guidance_label_count,
             toki_debug_export_status,
             clear_toki_debug_export,
             openai_api_key_status,

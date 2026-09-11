@@ -1,0 +1,173 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import {
+  buildGuidanceLabel,
+  guidanceLabelVersion,
+  isLabellingBuild,
+} from "../apps/desktop/src/guidanceLabels.ts";
+
+/**
+ * What a labelled example has to be worth keeping.
+ *
+ * Every row is a judgement somebody made by hand about a real screen, a real
+ * request and a real decision. That is the one kind of data that cannot be
+ * generated later or bought, and the one kind that is ruined by a single
+ * plausible-looking wrong row: mock rows look identical to good ones, teach
+ * the wrong thing quietly, and nobody finds out until a comparison comes back
+ * inexplicable.
+ */
+
+const snapshot = (over = {}) => ({
+  guidanceProviderMode: "real",
+  guidanceProviderName: "gemini-vision",
+  guidanceProviderError: null,
+  guidanceFixture: "safe",
+  captureMetadata: {
+    activeWindow: { appName: "Firefox", title: "Cisco Networking Academy" },
+  },
+  guidanceRequest: {
+    traceId: "trace-1",
+    goal: "Answer the question on the screen.",
+    screen: {
+      display: { width: 1470, height: 956 },
+      candidates: [
+        {
+          id: "ax-submit-3",
+          label: "Submit",
+          role: "AXButton",
+          source: "accessibility",
+          x: 100,
+          y: 200,
+          width: 90,
+          height: 32,
+          rank: { score: 64, reasons: ["source-trust:18", "exact-label"] },
+        },
+      ],
+    },
+  },
+  guidanceResult: {
+    step: {
+      confidence: 0.91,
+      target: {
+        candidateId: "ax-submit-3",
+        label: "Submit",
+        x: 100,
+        y: 200,
+        width: 90,
+        height: 32,
+      },
+    },
+  },
+  ...over,
+});
+
+const build = (over = {}, verdict = "useful") =>
+  buildGuidanceLabel({
+    snapshot: snapshot(over),
+    verdict,
+    recordedAt: "2026-09-11T10:00:00.000Z",
+    enabled: true,
+  });
+
+test("a real decision keeps everything the judgement was made from", () => {
+  const label = build();
+
+  assert.equal(label.version, guidanceLabelVersion);
+  assert.equal(label.verdict, "useful");
+  assert.equal(label.goal, "Answer the question on the screen.");
+  assert.equal(label.traceId, "trace-1");
+  assert.equal(label.context.app, "Firefox");
+  assert.equal(label.provider.name, "gemini-vision");
+  // The input to the decision, not just its output: without the list that was
+  // on offer, "it chose wrong" says nothing about what it should have chosen.
+  assert.equal(label.candidates.length, 1);
+  assert.equal(label.candidates[0].id, "ax-submit-3");
+  assert.deepEqual(label.candidates[0].rankReasons, [
+    "source-trust:18",
+    "exact-label",
+  ]);
+  assert.equal(label.chosen.candidateId, "ax-submit-3");
+  assert.equal(label.chosen.confidence, 0.91);
+  assert.equal(label.refusal, null);
+});
+
+test("a refusal is a labelled example too", () => {
+  // "It found nothing and that was wrong" is exactly as informative as a bad
+  // pick, and rarer -- so it is the row least worth throwing away.
+  const label = build(
+    {
+      guidanceResult: null,
+      guidanceProviderError: "Toki is not confident enough to point at this target yet.",
+    },
+    "wrong",
+  );
+
+  assert.equal(label.verdict, "wrong");
+  assert.equal(label.chosen, null);
+  assert.match(label.refusal, /not confident enough/u);
+  assert.equal(label.candidates.length, 1, "what it refused to choose from");
+});
+
+test("mock guidance is never kept", () => {
+  // It proves plumbing and nothing else. The row would be indistinguishable
+  // from a real one.
+  assert.equal(build({ guidanceProviderMode: "mock" }), null);
+});
+
+test("a fixture run is never kept", () => {
+  for (const guidanceFixture of ["risky", "invalid", "low-confidence"]) {
+    assert.equal(build({ guidanceFixture }), null, `${guidanceFixture} is a shape, not a screen`);
+  }
+});
+
+test("nothing anybody can be right or wrong about is not kept", () => {
+  // No target and no stated reason for having none.
+  assert.equal(build({ guidanceResult: null }), null);
+});
+
+test("a request with no goal is not kept", () => {
+  assert.equal(build({ guidanceRequest: null }), null);
+  const blank = snapshot();
+  blank.guidanceRequest.goal = "   ";
+  assert.equal(
+    buildGuidanceLabel({
+      snapshot: blank,
+      verdict: "useful",
+      recordedAt: "2026-09-11T10:00:00.000Z",
+      enabled: true,
+    }),
+    null,
+  );
+});
+
+test("no pixels and no audio reach the file", () => {
+  // Text and geometry are what the decision was made from anyway. A folder of
+  // screenshots of somebody's work is a liability, not a dataset.
+  const serialised = JSON.stringify(build());
+
+  assert.doesNotMatch(serialised, /imageBase64|audioBase64|screenshot/iu);
+});
+
+test("a shipped build keeps nothing at all", () => {
+  /*
+   * The panel this lives in is not developer-only: "Open Debug" is a permanent
+   * item in the tray menu of every build, so anyone who downloads the app can
+   * reach it. Collection is decided when the app is compiled and there is no
+   * setting that turns it on afterwards.
+   */
+  assert.equal(isLabellingBuild({}), false);
+  assert.equal(isLabellingBuild({ VITE_TOKI_LABELLING: "" }), false);
+  assert.equal(isLabellingBuild({ VITE_TOKI_LABELLING: "0" }), false);
+  assert.equal(isLabellingBuild({ VITE_TOKI_LABELLING: "1" }), true);
+
+  assert.equal(
+    buildGuidanceLabel({
+      snapshot: snapshot(),
+      verdict: "useful",
+      recordedAt: "2026-09-11T10:00:00.000Z",
+      enabled: false,
+    }),
+    null,
+  );
+});
