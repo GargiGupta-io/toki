@@ -149,6 +149,89 @@ test("no pixels and no audio reach the file", () => {
   assert.doesNotMatch(serialised, /imageBase64|audioBase64|screenshot/iu);
 });
 
+test("a wrong row can name the control that should have won", () => {
+  /*
+   * "Wrong" alone says the pick was bad and nothing about what to do next,
+   * and the two causes need opposite fixes. In the list and not chosen is a
+   * prompt or a model problem; never in the list is a collection problem, and
+   * no model fixes that one.
+   */
+  const label = buildGuidanceLabel({
+    snapshot: snapshot({
+      guidanceRequest: {
+        ...snapshot().guidanceRequest,
+        screen: {
+          display: { width: 1470, height: 956 },
+          candidates: [
+            ...snapshot().guidanceRequest.screen.candidates,
+            {
+              id: "ax-next-9",
+              label: "Next question",
+              role: "AXButton",
+              source: "accessibility",
+              x: 400,
+              y: 500,
+              width: 80,
+              height: 30,
+            },
+          ],
+        },
+      },
+    }),
+    verdict: "wrong",
+    recordedAt: "2026-09-11T10:00:00.000Z",
+    shouldHaveChosen: { kind: "candidate", candidateId: "ax-next-9" },
+    enabled: true,
+  });
+
+  assert.deepEqual(label.shouldHaveChosen, {
+    kind: "candidate",
+    candidateId: "ax-next-9",
+  });
+});
+
+test("not being in the list at all is the answer worth recording", () => {
+  // The measurement this whole thing exists for: twenty candidates are sent
+  // out of the two hundred and thirty-seven the walk now collects.
+  const label = build({}, "wrong");
+  const marked = buildGuidanceLabel({
+    snapshot: snapshot(),
+    verdict: "wrong",
+    recordedAt: "2026-09-11T10:00:00.000Z",
+    shouldHaveChosen: { kind: "not-offered" },
+    enabled: true,
+  });
+
+  assert.equal(label.shouldHaveChosen, null, "unmarked until somebody marks it");
+  assert.deepEqual(marked.shouldHaveChosen, { kind: "not-offered" });
+});
+
+test("a correction that contradicts its own row is refused", () => {
+  // Naming a control that was never sent contradicts the candidate list
+  // sitting beside it; naming the one Toki chose says "this was wrong, and it
+  // should have been this" about the same control. Either would read as a
+  // gold answer later and poison a comparison.
+  const invented = buildGuidanceLabel({
+    snapshot: snapshot(),
+    verdict: "wrong",
+    recordedAt: "2026-09-11T10:00:00.000Z",
+    shouldHaveChosen: { kind: "candidate", candidateId: "ax-never-sent" },
+    enabled: true,
+  });
+  const itself = buildGuidanceLabel({
+    snapshot: snapshot(),
+    verdict: "wrong",
+    recordedAt: "2026-09-11T10:00:00.000Z",
+    shouldHaveChosen: { kind: "candidate", candidateId: "ax-submit-3" },
+    enabled: true,
+  });
+
+  assert.equal(invented.shouldHaveChosen, null);
+  assert.equal(itself.shouldHaveChosen, null);
+  // The row itself survives. The verdict was still a real judgement.
+  assert.equal(invented.verdict, "wrong");
+});
+
 test("a shipped build keeps nothing at all", () => {
   /*
    * The panel this lives in is not developer-only: "Open Debug" is a permanent

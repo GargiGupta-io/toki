@@ -160,6 +160,7 @@ import { TokiSettingsWindow } from "./TokiSettingsWindow";
 import { verifyGuidanceTarget } from "./targetVerification";
 import { describeTypedCommand, readTypedCommand } from "./textCommand";
 import { buildGuidanceLabel } from "./guidanceLabels";
+import type { ShouldHaveChosen } from "./guidanceLabels";
 import { blobIdlePolicy, isBlobResting } from "./blobIdleVisibility";
 import {
   createLocalCandidateGuidance,
@@ -7505,13 +7506,29 @@ function DebugWindowApp() {
    * Said out loud when it is refused, because a button that appears to work
    * and quietly keeps nothing is worse than one that does nothing.
    */
-  function recordVerdict(verdict: "useful" | "wrong") {
-    setGuidanceTesterVerdict(verdict);
+  /**
+   * The screen the judgement is about, held still while it is being made.
+   *
+   * The debug window is fed a new snapshot every half second. Pressing "wrong"
+   * and then naming the control that should have won are two acts with a gap
+   * between them, and without freezing, a command arriving in that gap would
+   * attach the correction to a different screen entirely -- a gold answer
+   * pointing at the wrong list, which is worse than no answer.
+   */
+  const [markingSnapshot, setMarkingSnapshot] = useState<DebugSnapshot | null>(
+    null,
+  );
 
+  function keepLabel(
+    source: DebugSnapshot,
+    verdict: "useful" | "wrong",
+    shouldHaveChosen: ShouldHaveChosen | null,
+  ) {
     const label = buildGuidanceLabel({
-      snapshot,
+      snapshot: source,
       verdict,
       recordedAt: new Date().toISOString(),
+      shouldHaveChosen,
       enabled: labellingBuild,
     });
 
@@ -7520,10 +7537,44 @@ function DebugWindowApp() {
       return;
     }
 
-    setLabelError(null);
+    if (shouldHaveChosen != null && label.shouldHaveChosen == null) {
+      // Said out loud rather than dropped quietly: the row is still written,
+      // but without the correction, and somebody who thinks they just taught
+      // Toki something should find out that they did not.
+      setLabelError("That control cannot be the answer to this one.");
+    } else {
+      setLabelError(null);
+    }
+
     void invoke<number>("append_guidance_label", { label })
       .then(setLabelCount)
       .catch((error) => setLabelError(String(error)));
+  }
+
+  /**
+   * Pressing useful or wrong.
+   *
+   * Written immediately either way. "Wrong" then opens the list so the right
+   * control can be named, and naming it writes a second row for the same
+   * trace -- a correction, not a replacement, because a judgement made and
+   * then abandoned is still worth more than nothing.
+   */
+  function recordVerdict(verdict: "useful" | "wrong") {
+    setGuidanceTesterVerdict(verdict);
+    setMarkingSnapshot(verdict === "wrong" ? snapshot : null);
+    keepLabel(snapshot, verdict, null);
+  }
+
+  /** Naming the control that should have won, or saying it was not offered. */
+  function markShouldHaveChosen(shouldHaveChosen: ShouldHaveChosen) {
+    const source = markingSnapshot;
+
+    if (source == null) {
+      return;
+    }
+
+    keepLabel(source, "wrong", shouldHaveChosen);
+    setMarkingSnapshot(null);
   }
   const [voiceProbe, setVoiceProbe] = useState<VoiceCapabilityProbe | null>(null);
   const [voiceProbeStatus, setVoiceProbeStatus] = useState<
@@ -7583,7 +7634,15 @@ function DebugWindowApp() {
   const guidanceCandidateCount = guidanceScreen?.candidates?.length ?? 0;
   const guidanceCandidateSource = guidanceScreen?.candidateSource ?? "none";
   const guidanceCandidateEvidence = guidanceScreen?.candidateEvidence ?? null;
-  const guidanceCandidates = guidanceScreen?.candidates?.slice(0, 8) ?? [];
+  /*
+   * Every candidate that was sent, not the first eight.
+   *
+   * This list is now something to act on rather than something to glance at:
+   * naming the control that should have won means finding it here, and a list
+   * truncated at eight makes twelve of the twenty unnameable -- which would
+   * read as "it was not offered" and produce exactly the wrong measurement.
+   */
+  const guidanceCandidates = guidanceScreen?.candidates ?? [];
   const guidancePayloadSize = guidancePayload
     ? `${(guidancePayload.byteLength / 1024 / 1024).toFixed(2)} MB`
     : "Missing";
@@ -9662,10 +9721,39 @@ function DebugWindowApp() {
 
           <section className="debug-section debug-section-wide">
             <h2>Ranked Candidates</h2>
+            {labellingBuild && markingSnapshot != null && (
+              <div className="debug-marking">
+                <p>
+                  Which one should Toki have pointed at? Choosing teaches it
+                  what the right answer was; if it is not here, say so — that
+                  is a different failure and a more important one.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => markShouldHaveChosen({ kind: "not-offered" })}
+                >
+                  It was not in this list
+                </button>
+              </div>
+            )}
             {guidanceCandidates.length > 0 ? (
-              <ol className="debug-candidate-list">
+              <ol
+                className="debug-candidate-list"
+                data-marking={labellingBuild && markingSnapshot != null}
+              >
                 {guidanceCandidates.map((candidate, index) => (
-                  <li key={candidate.id}>
+                  <li
+                    key={candidate.id}
+                    onClick={
+                      !labellingBuild || markingSnapshot == null
+                        ? undefined
+                        : () =>
+                            markShouldHaveChosen({
+                              kind: "candidate",
+                              candidateId: candidate.id,
+                            })
+                    }
+                  >
                     <div>
                       <strong>
                         {index + 1}. {candidate.label}

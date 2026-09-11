@@ -52,6 +52,26 @@ export function isLabellingBuild(env: Record<string, unknown>): boolean {
 
 export type GuidanceVerdict = "useful" | "wrong";
 
+/**
+ * Which control should have won, when the answer was wrong.
+ *
+ * The reason this exists: "wrong" on its own says the pick was bad and nothing
+ * about what to do next, and the two causes need opposite fixes. If the right
+ * control was in the list and was not chosen, that is a prompt or a model
+ * problem. If it was never in the list, no model on earth fixes it -- and the
+ * candidate budget is twenty out of the two hundred and thirty-seven the
+ * accessibility walk now collects, so that is not a remote possibility.
+ *
+ * Absent on a "useful" row, where the answer is already recorded as `chosen`.
+ * Absent on a "wrong" row too, until somebody says: pressing the button is one
+ * judgement and naming the right control is a second, and losing the first
+ * because the second never came would be the worse trade.
+ */
+export type ShouldHaveChosen =
+  | { kind: "candidate"; candidateId: string }
+  /** It was not among the candidates that were sent. */
+  | { kind: "not-offered" };
+
 export type LabelledCandidate = {
   id: string;
   label: string;
@@ -95,6 +115,14 @@ export type GuidanceLabel = {
   } | null;
   /** Why it refused, when it did. */
   refusal: string | null;
+  /**
+   * The correction, when one was given. Null until somebody makes it.
+   *
+   * A later row for the same `traceId` supersedes an earlier one, so the way
+   * a correction arrives is as a second row. Read the file keeping the last
+   * row per trace.
+   */
+  shouldHaveChosen: ShouldHaveChosen | null;
 };
 
 /** The parts of a debug snapshot a label is built from. */
@@ -162,6 +190,44 @@ function readTarget(result: LabelSource["guidanceResult"]) {
 }
 
 /**
+ * Check the correction before keeping it.
+ *
+ * Two ways to be handed something meaningless. Naming a control that was never
+ * sent contradicts the row it sits in -- the candidate list is right there and
+ * it does not contain it -- and naming the one Toki already chose says "this
+ * was wrong, and it should have been this" about the same control, which is a
+ * "useful" pressed by mistake. Either would look like a gold answer later and
+ * quietly poison a comparison.
+ */
+function readCorrection({
+  shouldHaveChosen,
+  candidates,
+  chosen,
+}: {
+  shouldHaveChosen: ShouldHaveChosen | null;
+  candidates: LabelledCandidate[];
+  chosen: GuidanceLabel["chosen"];
+}): ShouldHaveChosen | null {
+  if (shouldHaveChosen == null || shouldHaveChosen.kind === "not-offered") {
+    return shouldHaveChosen;
+  }
+
+  const named = candidates.some(
+    (candidate) => candidate.id === shouldHaveChosen.candidateId,
+  );
+
+  if (!named) {
+    return null;
+  }
+
+  if (chosen?.candidateId === shouldHaveChosen.candidateId) {
+    return null;
+  }
+
+  return shouldHaveChosen;
+}
+
+/**
  * Build a label, or refuse to.
  *
  * Refused for anything that is not a real decision about a real screen. A
@@ -173,11 +239,13 @@ export function buildGuidanceLabel({
   snapshot,
   verdict,
   recordedAt,
+  shouldHaveChosen = null,
   enabled = false,
 }: {
   snapshot: LabelSource;
   verdict: GuidanceVerdict;
   recordedAt: string;
+  shouldHaveChosen?: ShouldHaveChosen | null;
   /**
    * Whether this build keeps anything. Defaults to no.
    *
@@ -222,6 +290,8 @@ export function buildGuidanceLabel({
   }
 
   const window = snapshot.captureMetadata?.activeWindow ?? null;
+  const candidates = (request.screen?.candidates ?? []).map(readCandidate);
+  const correction = readCorrection({ shouldHaveChosen, candidates, chosen });
 
   return {
     version: guidanceLabelVersion,
@@ -239,8 +309,9 @@ export function buildGuidanceLabel({
       mode: snapshot.guidanceProviderMode,
       name: snapshot.guidanceProviderName,
     },
-    candidates: (request.screen?.candidates ?? []).map(readCandidate),
+    candidates,
     chosen,
     refusal: chosen == null ? snapshot.guidanceProviderError : null,
+    shouldHaveChosen: correction,
   };
 }

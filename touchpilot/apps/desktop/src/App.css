@@ -584,3 +584,48 @@ h1 {
     animation: none !important;
   }
 }
+
+/*
+ * Naming the control that should have won.
+ *
+ * The candidate list stops being a readout and becomes something to choose
+ * from, so it has to look choosable -- and only while a choice is actually
+ * being asked for, or every glance at the panel looks like a prompt.
+ */
+.debug-marking {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.debug-marking p {
+  margin: 0;
+  flex: 1;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.debug-marking button {
+  flex: none;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.92);
+  color: #08090b;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.debug-candidate-list[data-marking="true"] li {
+  cursor: pointer;
+}
+
+.debug-candidate-list[data-marking="true"] li:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
