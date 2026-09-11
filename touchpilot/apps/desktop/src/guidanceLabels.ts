@@ -69,8 +69,23 @@ export type GuidanceVerdict = "useful" | "wrong";
  */
 export type ShouldHaveChosen =
   | { kind: "candidate"; candidateId: string }
-  /** It was not among the candidates that were sent. */
+  /** Not among anything that was collected, let alone sent. */
   | { kind: "not-offered" };
+
+/**
+ * How many of the collected-but-not-sent controls are kept on a row.
+ *
+ * The pool is every control the walk found -- 237 on a rich web page -- and
+ * writing all of them costs roughly 35 KB a row, which is 17 MB across five
+ * hundred. Affordable, but most of the tail is never looked at: it is ranked,
+ * so the controls that nearly made the budget are at the front and they are
+ * the ones that answer "how close was it".
+ *
+ * Whatever somebody actually marked is kept regardless of where it ranked.
+ * Losing the one row anybody pointed at, to save a few kilobytes, would defeat
+ * the entire point of collecting these.
+ */
+export const maxRecordedPool = 120;
 
 export type LabelledCandidate = {
   id: string;
@@ -101,8 +116,19 @@ export type GuidanceLabel = {
   };
   /** Which model answered, so two of them can be compared on the same rows. */
   provider: { mode: string; name: string | null };
-  /** Everything the decision was made from. */
+  /** Everything the decision was made from: the controls that were sent. */
   candidates: LabelledCandidate[];
+  /**
+   * Controls that were collected and then cut by the budget, ranked.
+   *
+   * This is what separates the two ways of never being offered. A control
+   * sitting here means the walk found it and the slice of twenty dropped it,
+   * which is a budget to change. A control in neither list was never found at
+   * all, which is the probe or the OCR.
+   */
+  pool: LabelledCandidate[];
+  /** How many were collected in total, before anything was cut or capped. */
+  poolTotal: number;
   /** What it chose. Null when it refused to choose. */
   chosen: {
     candidateId: string | null;
@@ -128,6 +154,8 @@ export type GuidanceLabel = {
 /** The parts of a debug snapshot a label is built from. */
 export type LabelSource = {
   guidanceRequest: GuidanceRequest | null;
+  /** Everything collected and ranked, including what the budget cut. */
+  guidanceCandidatePool?: ScreenCandidate[];
   guidanceResult: { step?: { target?: unknown; confidence?: number } | null } | null;
   guidanceProviderMode: string;
   guidanceProviderName: string | null;
@@ -190,6 +218,39 @@ function readTarget(result: LabelSource["guidanceResult"]) {
 }
 
 /**
+ * Keep the head of the pool, and whatever was marked.
+ *
+ * Ranked, so the head is the controls that came closest to the budget -- the
+ * ones that answer "how near was it" rather than the long tail nobody reads.
+ * The marked one is kept wherever it ranked: dropping the single row somebody
+ * pointed at, to save a few kilobytes, would defeat the point of the file.
+ */
+function capPool(
+  pool: LabelledCandidate[],
+  correction: ShouldHaveChosen | null,
+): LabelledCandidate[] {
+  if (pool.length <= maxRecordedPool) {
+    return pool;
+  }
+
+  const kept = pool.slice(0, maxRecordedPool);
+
+  if (correction?.kind !== "candidate") {
+    return kept;
+  }
+
+  if (kept.some((candidate) => candidate.id === correction.candidateId)) {
+    return kept;
+  }
+
+  const marked = pool.find(
+    (candidate) => candidate.id === correction.candidateId,
+  );
+
+  return marked == null ? kept : [...kept, marked];
+}
+
+/**
  * Check the correction before keeping it.
  *
  * Two ways to be handed something meaningless. Naming a control that was never
@@ -202,17 +263,21 @@ function readTarget(result: LabelSource["guidanceResult"]) {
 function readCorrection({
   shouldHaveChosen,
   candidates,
+  pool,
   chosen,
 }: {
   shouldHaveChosen: ShouldHaveChosen | null;
   candidates: LabelledCandidate[];
+  pool: LabelledCandidate[];
   chosen: GuidanceLabel["chosen"];
 }): ShouldHaveChosen | null {
   if (shouldHaveChosen == null || shouldHaveChosen.kind === "not-offered") {
     return shouldHaveChosen;
   }
 
-  const named = candidates.some(
+  // Either list is a real answer. Naming one that was sent says the model
+  // chose badly; naming one that was only collected says the budget did.
+  const named = [...candidates, ...pool].some(
     (candidate) => candidate.id === shouldHaveChosen.candidateId,
   );
 
@@ -291,7 +356,21 @@ export function buildGuidanceLabel({
 
   const window = snapshot.captureMetadata?.activeWindow ?? null;
   const candidates = (request.screen?.candidates ?? []).map(readCandidate);
-  const correction = readCorrection({ shouldHaveChosen, candidates, chosen });
+  const sentIds = new Set(candidates.map((candidate) => candidate.id));
+  /*
+   * What was collected and then cut. The sent ones are already recorded above,
+   * so keeping them twice would double the row for nothing.
+   */
+  const cut = (snapshot.guidanceCandidatePool ?? [])
+    .filter((candidate) => !sentIds.has(candidate.id))
+    .map(readCandidate);
+  const correction = readCorrection({
+    shouldHaveChosen,
+    candidates,
+    pool: cut,
+    chosen,
+  });
+  const pool = capPool(cut, correction);
 
   return {
     version: guidanceLabelVersion,
@@ -310,6 +389,8 @@ export function buildGuidanceLabel({
       name: snapshot.guidanceProviderName,
     },
     candidates,
+    pool,
+    poolTotal: candidates.length + cut.length,
     chosen,
     refusal: chosen == null ? snapshot.guidanceProviderError : null,
     shouldHaveChosen: correction,

@@ -5,6 +5,7 @@ import {
   buildGuidanceLabel,
   guidanceLabelVersion,
   isLabellingBuild,
+  maxRecordedPool,
 } from "../apps/desktop/src/guidanceLabels.ts";
 
 /**
@@ -230,6 +231,82 @@ test("a correction that contradicts its own row is refused", () => {
   assert.equal(itself.shouldHaveChosen, null);
   // The row itself survives. The verdict was still a real judgement.
   assert.equal(invented.verdict, "wrong");
+});
+
+const poolOf = (n) =>
+  Array.from({ length: n }, (_, index) => ({
+    id: `ax-pool-${index}`,
+    label: `Pool ${index}`,
+    role: "AXButton",
+    source: "accessibility",
+    x: index,
+    y: index,
+    width: 40,
+    height: 20,
+    rank: { score: 60 - index, reasons: [] },
+  }));
+
+test("what the budget cut is recorded apart from what was sent", () => {
+  /*
+   * The measurement the whole file exists for. A control sitting in the pool
+   * means the walk found it and the slice of twenty dropped it, which is a
+   * budget to change; a control in neither list was never found at all, which
+   * is the probe. From the twenty that were sent the two look identical.
+   */
+  const label = buildGuidanceLabel({
+    snapshot: snapshot({
+      guidanceCandidatePool: [
+        ...snapshot().guidanceRequest.screen.candidates,
+        ...poolOf(3),
+      ],
+    }),
+    verdict: "wrong",
+    recordedAt: "2026-09-11T10:00:00.000Z",
+    enabled: true,
+  });
+
+  assert.equal(label.pool.length, 3, "only the ones that were cut");
+  assert.equal(label.poolTotal, 4, "sent plus cut");
+  assert.ok(
+    label.pool.every((candidate) => candidate.id.startsWith("ax-pool-")),
+    "a candidate already in `candidates` is not stored twice",
+  );
+});
+
+test("a control that was collected but never sent is a real answer", () => {
+  const label = buildGuidanceLabel({
+    snapshot: snapshot({ guidanceCandidatePool: poolOf(3) }),
+    verdict: "wrong",
+    recordedAt: "2026-09-11T10:00:00.000Z",
+    shouldHaveChosen: { kind: "candidate", candidateId: "ax-pool-1" },
+    enabled: true,
+  });
+
+  assert.deepEqual(label.shouldHaveChosen, {
+    kind: "candidate",
+    candidateId: "ax-pool-1",
+  });
+});
+
+test("the pool is capped, and never at the expense of the mark", () => {
+  // Ranked, so the head is what came closest to the budget. Dropping the one
+  // row somebody actually pointed at, to save kilobytes, would defeat the
+  // point of keeping any of this.
+  const far = maxRecordedPool + 40;
+  const label = buildGuidanceLabel({
+    snapshot: snapshot({ guidanceCandidatePool: poolOf(far) }),
+    verdict: "wrong",
+    recordedAt: "2026-09-11T10:00:00.000Z",
+    shouldHaveChosen: { kind: "candidate", candidateId: `ax-pool-${far - 1}` },
+    enabled: true,
+  });
+
+  assert.equal(label.pool.length, maxRecordedPool + 1);
+  assert.equal(label.poolTotal, far + 1);
+  assert.ok(
+    label.pool.some((candidate) => candidate.id === `ax-pool-${far - 1}`),
+    "the marked control survives the cap wherever it ranked",
+  );
 });
 
 test("a shipped build keeps nothing at all", () => {

@@ -629,3 +629,10 @@ h1 {
 .debug-candidate-list[data-marking="true"] li:hover {
   background: rgba(255, 255, 255, 0.1);
 }
+
+.debug-subhead {
+  margin: 14px 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  opacity: 0.62;
+}

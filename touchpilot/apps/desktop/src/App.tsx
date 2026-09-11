@@ -329,6 +329,8 @@ type DebugSnapshot = OverlaySnapshot & {
   captureMetadata: CaptureMetadata | null;
   screenshotCapture: ScreenshotCapture | null;
   guidanceRequest: GuidanceRequest | null;
+  /** Everything collected, ranked, including what the budget cut. */
+  guidanceCandidatePool: ScreenCandidate[];
   guidanceResult: GuidanceResult | null;
   guidanceSession: GuidanceSession | null;
   guidanceIssues: GuidanceValidationIssue[];
@@ -1909,6 +1911,7 @@ function createEmptyDebugSnapshot(): DebugSnapshot {
     captureMetadata: null,
     screenshotCapture: null,
     guidanceRequest: null,
+    guidanceCandidatePool: [],
     guidanceResult: null,
     guidanceSession: null,
     guidanceIssues: [],
@@ -2206,6 +2209,18 @@ function OverlayWindowApp() {
     useState<GuidanceProviderResponse["debug"] | null>(null);
   const [guidanceTrace, setGuidanceTrace] = useState<GuidanceTrace | null>(null);
   const [guidanceRequest, setGuidanceRequest] = useState<GuidanceRequest | null>(null);
+  /**
+   * Everything that was collected, including what the budget cut.
+   *
+   * Held beside the request rather than inside it, because the request is what
+   * goes to the model and this is only ever wanted here. It is what makes
+   * "Toki never offered the right control" answerable: collected and cut is a
+   * budget problem, never collected is a probe problem, and the twenty that
+   * were sent cannot tell the two apart.
+   */
+  const [guidanceCandidatePool, setGuidanceCandidatePool] = useState<
+    ScreenCandidate[]
+  >([]);
   const [guidanceResult, setGuidanceResult] = useState<GuidanceResult | null>(null);
   /**
    * What Toki offered instead, and is waiting to hear about.
@@ -3704,6 +3719,7 @@ function OverlayWindowApp() {
       captureMetadata,
       screenshotCapture,
       guidanceRequest,
+      guidanceCandidatePool,
       guidanceResult,
       guidanceSession,
       guidanceIssues,
@@ -3736,6 +3752,7 @@ function OverlayWindowApp() {
       captureMetadata,
       screenshotCapture,
       guidanceRequest,
+      guidanceCandidatePool,
       guidanceResult,
       guidanceSession,
       guidanceIssues,
@@ -4007,12 +4024,17 @@ function OverlayWindowApp() {
         return;
       }
 
-      const rawCandidateContext = await collectScreenCandidatesForGuidance(
-        snapshot.screenshot,
-        snapshot.metadata.display,
-        command.text,
-        snapshot.window.appName ?? snapshot.screenshot.activeWindow?.appName,
-      );
+      // The pool is dropped here rather than carried: it exists for the
+      // labelled record, and this path does not produce one. Spreading it into
+      // a request would send a few hundred controls to the model to be paid
+      // for and ignored.
+      const { candidatePool: _unusedPool, ...rawCandidateContext } =
+        await collectScreenCandidatesForGuidance(
+          snapshot.screenshot,
+          snapshot.metadata.display,
+          command.text,
+          snapshot.window.appName ?? snapshot.screenshot.activeWindow?.appName,
+        );
       const candidateContext = filterCandidateContextForPayload(
         rawCandidateContext,
         screenshotPayload,
@@ -4418,7 +4440,16 @@ function OverlayWindowApp() {
 
       const requestCalibration = getCalibration(metadata, viewport, screenshotMetadata);
       beginTraceStage("candidates", "Collecting screen-understanding candidates.");
-      const rawCandidateContext =
+      /*
+       * The pool is taken off here, deliberately, before anything is built
+       * from this.
+       *
+       * `screen` is assembled by spreading the candidate context, and the
+       * request is what goes to the model -- so a field left on this object
+       * would be serialised, sent, and charged for, several hundred controls
+       * at a time. It is only ever wanted on this machine.
+       */
+      const { candidatePool, ...rawCandidateContext } =
         isLiveGuidanceProvider
           ? await collectScreenCandidatesForGuidance(
               screenshot,
@@ -4428,8 +4459,10 @@ function OverlayWindowApp() {
             )
           : {
               candidates: [],
+              candidatePool: [],
               candidateSource: "none" as const,
             };
+      setGuidanceCandidatePool(candidatePool ?? []);
       const candidateContext =
         isLiveGuidanceProvider
           ? filterCandidateContextForPayload(rawCandidateContext, screenshotPayload, screenshot)
@@ -4882,11 +4915,12 @@ function OverlayWindowApp() {
       const screenshotMetadata = getScreenshotMetadata(screenshot);
       const screenshotPayload = getScreenshotPayload(screenshot);
       const requestCalibration = getCalibration(metadata, viewport, screenshotMetadata);
-      const candidateContext = await collectScreenCandidatesForGuidance(
-        screenshot,
-        metadata.display,
-        activeStep.instruction,
-      );
+      const { candidatePool: _verificationPool, ...candidateContext } =
+        await collectScreenCandidatesForGuidance(
+          screenshot,
+          metadata.display,
+          activeStep.instruction,
+        );
       const verificationRequest: GuidanceRequest = {
         goal: activeStep.instruction,
         screen: {
@@ -7643,6 +7677,21 @@ function DebugWindowApp() {
    * read as "it was not offered" and produce exactly the wrong measurement.
    */
   const guidanceCandidates = guidanceScreen?.candidates ?? [];
+  /*
+   * What the walk found and the budget cut, ranked.
+   *
+   * Shown only while a judgement is being made. The whole three-way split
+   * falls out of where somebody finds the right control: in the sent list, the
+   * model chose badly; in this one, the budget of twenty did; in neither, it
+   * was never collected and the probe is the problem.
+   */
+  const guidanceCutCandidates = (() => {
+    const sent = new Set(guidanceCandidates.map((candidate) => candidate.id));
+
+    return (snapshot.guidanceCandidatePool ?? []).filter(
+      (candidate) => !sent.has(candidate.id),
+    );
+  })();
   const guidancePayloadSize = guidancePayload
     ? `${(guidancePayload.byteLength / 1024 / 1024).toFixed(2)} MB`
     : "Missing";
@@ -9724,15 +9773,16 @@ function DebugWindowApp() {
             {labellingBuild && markingSnapshot != null && (
               <div className="debug-marking">
                 <p>
-                  Which one should Toki have pointed at? Choosing teaches it
-                  what the right answer was; if it is not here, say so — that
-                  is a different failure and a more important one.
+                  Which one should Toki have pointed at? Look in both lists —
+                  below are the ones it was given, and under those the ones it
+                  found and did not send. If it is in neither, say so: that is
+                  a different failure and the more important one.
                 </p>
                 <button
                   type="button"
                   onClick={() => markShouldHaveChosen({ kind: "not-offered" })}
                 >
-                  It was not in this list
+                  It is in neither list
                 </button>
               </div>
             )}
@@ -9781,6 +9831,51 @@ function DebugWindowApp() {
               <p className="debug-muted">
                 No candidates were attached to the latest guidance request.
               </p>
+            )}
+            {labellingBuild && markingSnapshot != null && (
+              <>
+                <h3 className="debug-subhead">
+                  Collected, not sent ({guidanceCutCandidates.length})
+                </h3>
+                {guidanceCutCandidates.length > 0 ? (
+                  <ol className="debug-candidate-list" data-marking="true">
+                    {guidanceCutCandidates.map((candidate, index) => (
+                      <li
+                        key={candidate.id}
+                        onClick={() =>
+                          markShouldHaveChosen({
+                            kind: "candidate",
+                            candidateId: candidate.id,
+                          })
+                        }
+                      >
+                        <div>
+                          <strong>
+                            {guidanceCandidates.length + index + 1}.{" "}
+                            {candidate.label}
+                          </strong>
+                          <span>
+                            {candidate.id} / {candidate.role}
+                          </span>
+                        </div>
+                        <div>
+                          <span>
+                            {candidate.x}, {candidate.y}, {candidate.width} x{" "}
+                            {candidate.height}
+                          </span>
+                          {candidate.rank ? (
+                            <span>score {candidate.rank.score}</span>
+                          ) : null}
+                        </div>
+                      </li>
+                    ))}
+                  </ol>
+                ) : (
+                  <p className="debug-muted">
+                    Everything that was collected was sent.
+                  </p>
+                )}
+              </>
             )}
           </section>
 
