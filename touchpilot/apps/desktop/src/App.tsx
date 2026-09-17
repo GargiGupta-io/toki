@@ -296,6 +296,16 @@ function setTopUtilityWindowMode(
 }
 
 type OverlaySnapshot = {
+  /**
+   * Which request the panel is currently looking at the result of.
+   *
+   * Sent so a judgement made there can be checked against what the overlay is
+   * holding when it arrives. The two windows are not in lockstep -- the panel
+   * is fed on a publish loop, and pressing a button is a decision made over
+   * seconds -- so without this a verdict typed about one answer would attach
+   * silently to whatever command had started since.
+   */
+  guidanceTraceId: string | null;
   overlayState: OverlayState;
   hasAcceptedGuidance: boolean;
   isRefreshingCapture: boolean;
@@ -406,7 +416,13 @@ type OverlayCommand =
    * answer. Shipping all of that to the panel twice a second so it could write
    * its own row would be moving a great deal of data to save one event.
    */
-  | { type: "label-guidance"; verdict: "useful" | "wrong"; note: string | null }
+  | {
+      type: "label-guidance";
+      verdict: "useful" | "wrong";
+      note: string | null;
+      /** What the panel was looking at. Refused if the overlay has moved on. */
+      traceId: string | null;
+    }
   // Command with Right Option. Its own chord, so that circling and speaking
   // cannot be started by the same key and then have to be told apart.
   | { type: "start-circle-select" }
@@ -1889,6 +1905,7 @@ function createEmptyDebugSnapshot(): DebugSnapshot {
   const gestureRuntime = createDefaultGestureRuntimeState();
 
   return {
+    guidanceTraceId: null,
     overlayState: "idle",
     hasAcceptedGuidance: false,
     isRefreshingCapture: false,
@@ -3672,6 +3689,7 @@ function OverlayWindowApp() {
 
   const overlaySnapshot = useMemo<OverlaySnapshot>(
     () => ({
+      guidanceTraceId: guidanceRequest?.traceId ?? null,
       overlayState,
       hasAcceptedGuidance,
       isRefreshingCapture,
@@ -3682,6 +3700,7 @@ function OverlayWindowApp() {
       pointerExplanationSpeechMuted,
     }),
     [
+      guidanceRequest,
       overlayState,
       hasAcceptedGuidance,
       isRefreshingCapture,
@@ -3793,7 +3812,31 @@ function OverlayWindowApp() {
   async function keepGuidanceLabel(
     verdict: "useful" | "wrong",
     note: string | null,
+    judgedTraceId: string | null,
   ) {
+    /*
+     * The judgement has to be about the answer that was on screen.
+     *
+     * The panel is fed on a publish loop and pressing a button is a decision
+     * made over seconds, so the two windows are not in lockstep. A command
+     * started in that gap -- by a gesture, by the talk key, by a workflow step
+     * advancing on its own -- would leave this holding a different request,
+     * and the row would record that request's candidates under a verdict about
+     * the previous one. Silently, and indistinguishably from a real row.
+     *
+     * Refused rather than guessed at. A judgement nobody made is worse than a
+     * judgement that got away, because it looks exactly like the real ones.
+     */
+    const currentTraceId = guidanceRequest?.traceId ?? null;
+
+    if (judgedTraceId !== currentTraceId) {
+      await emitTo("settings", "toki://label-kept", {
+        count: null,
+        error: "The screen moved on. Ask again, then judge that answer.",
+      }).catch(() => undefined);
+      return;
+    }
+
     const label = buildGuidanceLabel({
       snapshot: debugSnapshot,
       verdict,
@@ -6462,7 +6505,11 @@ function OverlayWindowApp() {
       }
 
       if (labellingBuild && event.payload.type === "label-guidance") {
-        await keepGuidanceLabel(event.payload.verdict, event.payload.note);
+        await keepGuidanceLabel(
+          event.payload.verdict,
+          event.payload.note,
+          event.payload.traceId,
+        );
         return;
       }
     })
@@ -6775,6 +6822,13 @@ function OverlayWindowApp() {
 function SettingsWindowApp() {
   const [utilityMode, setUtilityMode] = useState<TopUtilityMode>("hidden");
   const [overlayState, setOverlayState] = useState<OverlayState>("idle");
+  /**
+   * Which answer this window is currently showing the result of.
+   *
+   * Sent back with a verdict so the overlay can refuse one that has been
+   * overtaken. The two windows are fed on a loop rather than in lockstep.
+   */
+  const [guidanceTraceId, setGuidanceTraceId] = useState<string | null>(null);
   const [hasAcceptedGuidance, setHasAcceptedGuidance] = useState(false);
   const [isRefreshingCapture, setIsRefreshingCapture] = useState(false);
   const [voiceRuntime, setVoiceRuntime] = useState<VoiceRuntimeState>(() =>
@@ -7042,6 +7096,9 @@ function SettingsWindowApp() {
       type: "label-guidance",
       verdict,
       note: labelNote.trim().length === 0 ? null : labelNote,
+      // What this window was showing when the button was pressed. The overlay
+      // refuses the row if it is holding anything else by the time it arrives.
+      traceId: guidanceTraceId,
     } satisfies OverlayCommand).catch(() => undefined);
 
     // Cleared on send. A note left in the box would be attached to the next
@@ -7188,6 +7245,7 @@ function SettingsWindowApp() {
 
     listen<OverlaySnapshot>("toki://overlay-state", (event) => {
       setOverlayState(event.payload.overlayState);
+      setGuidanceTraceId(event.payload.guidanceTraceId);
       setHasAcceptedGuidance(event.payload.hasAcceptedGuidance);
       setIsRefreshingCapture(event.payload.isRefreshingCapture);
       setVoiceRuntime(event.payload.voiceRuntime);

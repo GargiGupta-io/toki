@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
 import {
   buildGuidanceLabel,
@@ -380,4 +383,53 @@ test("a shipped build keeps nothing at all", () => {
     }),
     null,
   );
+});
+
+/**
+ * The judgement has to be about the answer that was on screen.
+ *
+ * The panel and the overlay are fed on a publish loop rather than in
+ * lockstep, and pressing a button is a decision made over seconds. A command
+ * started in that gap -- by a gesture, by the talk key, by a workflow step
+ * advancing on its own -- would leave the overlay holding a different request,
+ * and the row would record that request's candidates under a verdict about the
+ * previous one. Silently, and indistinguishably from a real row.
+ *
+ * Pinned against the source because the check lives in the window rather than
+ * in a module: this is the same thing lock-recovery.test.mjs does.
+ */
+const appSource = readFileSync(
+  path.join(
+    path.dirname(fileURLToPath(import.meta.url)),
+    "..",
+    "apps",
+    "desktop",
+    "src",
+    "App.tsx",
+  ),
+  "utf8",
+);
+
+test("a verdict names the answer it is judging, and is refused otherwise", () => {
+  // The panel sends what it was showing.
+  assert.match(appSource, /type: "label-guidance",[\s\S]{0,400}traceId: guidanceTraceId/u);
+
+  // The overlay compares before writing anything.
+  const keep = appSource.slice(
+    appSource.indexOf("async function keepGuidanceLabel("),
+    appSource.indexOf("const label = buildGuidanceLabel({", appSource.indexOf("async function keepGuidanceLabel(")),
+  );
+  assert.match(keep, /judgedTraceId !== currentTraceId/u);
+  assert.match(keep, /The screen moved on/u);
+  assert.ok(
+    keep.indexOf("return;") < keep.length,
+    "a mismatch must stop before the row is built",
+  );
+});
+
+test("the panel is told which answer it is looking at", () => {
+  // Without this the panel has nothing to send, and the check above is a
+  // comparison of two nulls that always passes.
+  assert.match(appSource, /guidanceTraceId: guidanceRequest\?\.traceId \?\? null/u);
+  assert.match(appSource, /setGuidanceTraceId\(event\.payload\.guidanceTraceId\)/u);
 });
