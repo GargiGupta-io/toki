@@ -904,3 +904,67 @@ button.toki-row:disabled {
   font-size: 11px;
   line-height: 1.45;
 }
+
+/*
+ * Saying whether Toki was right, in the panel that is already open.
+ *
+ * Quieter than everything around it on purpose: it is a developer's control in
+ * a surface built for the person using the app, and it is pressed after the
+ * thing it judges rather than before.
+ */
+.toki-labelling {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(var(--step) * 0.75);
+  padding: calc(var(--step) * 0.5) calc(var(--step) * 1.5);
+}
+
+.toki-labelling input {
+  flex: 1 1 120px;
+  min-width: 0;
+  padding: calc(var(--step) * 0.4) calc(var(--step) * 0.9);
+  border: 0;
+  border-radius: 999px;
+  background: var(--raise);
+  color: var(--ink);
+  font: inherit;
+  font-size: 11.5px;
+  outline: none;
+}
+
+.toki-labelling input::placeholder {
+  color: var(--ink-faint);
+}
+
+.toki-labelling button {
+  flex: none;
+  padding: calc(var(--step) * 0.4) calc(var(--step) * 1);
+  border: 0;
+  border-radius: 999px;
+  background: var(--raise);
+  color: var(--ink-dim);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background 120ms ease,
+    color 120ms ease;
+}
+
+.toki-labelling button:hover,
+.toki-labelling button:focus-visible {
+  outline: none;
+  background: var(--raise-hover);
+  color: var(--live);
+}
+
+/* Full width under the row, so the count is not squeezed between controls. */
+.toki-labelling small {
+  flex: 1 0 100%;
+  padding: 0 calc(var(--step) * 0.9);
+  color: var(--ink-faint);
+  font-size: 10.5px;
+  line-height: 1.5;
+}

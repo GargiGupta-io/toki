@@ -160,6 +160,7 @@ import { TokiSettingsWindow } from "./TokiSettingsWindow";
 import { verifyGuidanceTarget } from "./targetVerification";
 import { describeTypedCommand, readTypedCommand } from "./textCommand";
 import { buildGuidanceLabel } from "./guidanceLabels";
+import { labellingBuild } from "./labellingBuild";
 import type { ShouldHaveChosen } from "./guidanceLabels";
 import { blobIdlePolicy, isBlobResting } from "./blobIdleVisibility";
 import {
@@ -397,6 +398,15 @@ type OverlayCommand =
   // where a finished transcript would, so nothing downstream can tell them
   // apart -- which is the point.
   | { type: "submit-text-command"; text: string }
+  /*
+   * A judgement made from the notch panel rather than the debug window.
+   *
+   * The panel sends the verdict and the overlay writes the row, because the
+   * overlay is the window that holds the request, the candidates and the
+   * answer. Shipping all of that to the panel twice a second so it could write
+   * its own row would be moving a great deal of data to save one event.
+   */
+  | { type: "label-guidance"; verdict: "useful" | "wrong"; note: string | null }
   // Command with Right Option. Its own chord, so that circling and speaking
   // cannot be started by the same key and then have to be told apart.
   | { type: "start-circle-select" }
@@ -3769,6 +3779,48 @@ function OverlayWindowApp() {
       gestureVoiceLifecycle,
     ],
   );
+  /**
+   * Write a judgement made from the notch panel.
+   *
+   * Built here rather than there because this window is the one holding the
+   * request, the candidates, the pool and the answer -- everything a row is
+   * made of. The panel sends two words and gets back a count.
+   *
+   * The result is emitted rather than returned: the panel is a separate window
+   * and a control that records with no acknowledgement is a control nobody
+   * trusts is recording.
+   */
+  async function keepGuidanceLabel(
+    verdict: "useful" | "wrong",
+    note: string | null,
+  ) {
+    const label = buildGuidanceLabel({
+      snapshot: debugSnapshot,
+      verdict,
+      recordedAt: new Date().toISOString(),
+      note,
+      enabled: labellingBuild,
+    });
+
+    if (label == null) {
+      await emitTo("settings", "toki://label-kept", {
+        count: null,
+        error: "Nothing there to judge yet.",
+      }).catch(() => undefined);
+      return;
+    }
+
+    try {
+      const count = await invoke<number>("append_guidance_label", { label });
+      await emitTo("settings", "toki://label-kept", { count, error: null });
+    } catch (error) {
+      await emitTo("settings", "toki://label-kept", {
+        count: null,
+        error: String(error),
+      }).catch(() => undefined);
+    }
+  }
+
   const debugExportTransitionState = useMemo(
     () => createDebugExportTransitionState(debugSnapshot),
     [debugSnapshot],
@@ -6408,6 +6460,11 @@ function OverlayWindowApp() {
         acceptTypedCommand(event.payload.text);
         return;
       }
+
+      if (labellingBuild && event.payload.type === "label-guidance") {
+        await keepGuidanceLabel(event.payload.verdict, event.payload.note);
+        return;
+      }
     })
       .then((cleanup) => {
         unlistenCommand = cleanup;
@@ -6944,6 +7001,54 @@ function SettingsWindowApp() {
     );
   }
 
+  /*
+   * Judging the last answer from here, in a developer build.
+   *
+   * The verdict is sent to the overlay, which is the window holding everything
+   * a row is made of, and the count comes back as an event. Held in this
+   * window only as what is typed and what was last said about it.
+   */
+  const [labelNote, setLabelNote] = useState("");
+  const [labelStatus, setLabelStatus] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!labellingBuild) {
+      return;
+    }
+
+    let unlisten: (() => void) | undefined;
+
+    void listen<{ count: number | null; error: string | null }>(
+      "toki://label-kept",
+      (event) => {
+        setLabelStatus(
+          event.payload.error ??
+            `${event.payload.count} judgement${
+              event.payload.count === 1 ? "" : "s"
+            } kept.`,
+        );
+      },
+    )
+      .then((stop) => {
+        unlisten = stop;
+      })
+      .catch(() => undefined);
+
+    return () => unlisten?.();
+  }, []);
+
+  function sendVerdict(verdict: "useful" | "wrong") {
+    emitTo("overlay", "toki://overlay-command", {
+      type: "label-guidance",
+      verdict,
+      note: labelNote.trim().length === 0 ? null : labelNote,
+    } satisfies OverlayCommand).catch(() => undefined);
+
+    // Cleared on send. A note left in the box would be attached to the next
+    // answer as well, which is a sentence about the wrong screen.
+    setLabelNote("");
+  }
+
   const [textCommandOpen, setTextCommandOpen] = useState(false);
   const [textCommandDraft, setTextCommandDraft] = useState("");
   const [textCommandError, setTextCommandError] = useState<string | null>(null);
@@ -7436,6 +7541,16 @@ function SettingsWindowApp() {
             colour: creatureColour,
             onChoose: chooseCreatureColour,
           }}
+          labelling={
+            labellingBuild
+              ? {
+                  note: labelNote,
+                  status: labelStatus,
+                  onNoteChange: setLabelNote,
+                  onVerdict: sendVerdict,
+                }
+              : null
+          }
           onOpenSettings={() => {
             void invoke("open_settings_window").catch(() => undefined);
           }}
@@ -7491,18 +7606,6 @@ function SettingsWindowApp() {
   );
 }
 
-/**
- * Whether this build keeps labelled examples, decided when it is compiled.
- *
- * Written as a direct comparison against `import.meta.env` so Vite substitutes
- * the literal and the whole feature folds out of a release bundle -- verified
- * by building with the flag empty and finding no trace of it. Not a setting:
- * "Open Debug" is a permanent item in the tray menu of every build, so the
- * panel this lives in is reachable by anyone who downloads the app.
- */
-const labellingBuild =
-  import.meta.env.VITE_TOKI_LABELLING === "1" ||
-  import.meta.env.VITE_TOKI_LABELLING === "true";
 
 function DebugWindowApp() {
   const [snapshot, setSnapshot] = useState<DebugSnapshot>(() =>

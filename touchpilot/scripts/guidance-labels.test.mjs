@@ -309,6 +309,56 @@ test("the pool is capped, and never at the expense of the mark", () => {
   );
 });
 
+test("a note is kept in the person's own words", () => {
+  /*
+   * Worth more than it looks. Picking a candidate only works when the right
+   * control was collected, and the case this file exists to count is the one
+   * where it was not -- no id to point at, and a sentence is the only way to
+   * say what should have happened. It is also the only field that says why.
+   */
+  const label = buildGuidanceLabel({
+    snapshot: snapshot(),
+    verdict: "wrong",
+    recordedAt: "2026-09-17T18:00:00.000Z",
+    note: "  it pointed at the browser tab,\n not the search box  ",
+    enabled: true,
+  });
+
+  assert.equal(
+    label.note,
+    "it pointed at the browser tab, not the search box",
+    "whitespace a keyboard produced is not part of the note",
+  );
+});
+
+test("an empty note is absent rather than blank", () => {
+  assert.equal(build().note, null);
+  assert.equal(
+    buildGuidanceLabel({
+      snapshot: snapshot(),
+      verdict: "useful",
+      recordedAt: "2026-09-17T18:00:00.000Z",
+      note: "   ",
+      enabled: true,
+    }).note,
+    null,
+  );
+});
+
+test("a pasted essay is trimmed rather than refused", () => {
+  // A note is a sentence about one answer. Unlike a typed command, there is no
+  // cost to keeping a truncated one -- so it is cut rather than dropped.
+  const label = buildGuidanceLabel({
+    snapshot: snapshot(),
+    verdict: "wrong",
+    recordedAt: "2026-09-17T18:00:00.000Z",
+    note: "x".repeat(900),
+    enabled: true,
+  });
+
+  assert.equal(label.note.length, 500);
+});
+
 test("a shipped build keeps nothing at all", () => {
   /*
    * The panel this lives in is not developer-only: "Open Debug" is a permanent

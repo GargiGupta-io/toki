@@ -149,6 +149,16 @@ export type GuidanceLabel = {
    * row per trace.
    */
   shouldHaveChosen: ShouldHaveChosen | null;
+  /**
+   * Whatever the person wanted to say, in their own words.
+   *
+   * Worth more than it looks. Picking a candidate id only works when the right
+   * control was collected -- and the case this whole file exists to count is
+   * the one where it was not, where there is no id to point at and a sentence
+   * is the only way to record what should have happened. It is also the only
+   * field that can say *why*, which no amount of structure will.
+   */
+  note: string | null;
 };
 
 /** The parts of a debug snapshot a label is built from. */
@@ -215,6 +225,25 @@ function readTarget(result: LabelSource["guidanceResult"]) {
     height: target.height,
     confidence: typeof step?.confidence === "number" ? step.confidence : null,
   };
+}
+
+/**
+ * Tidy a note, or treat it as absent.
+ *
+ * Collapsed and trimmed for the same reason a typed command is: a text field
+ * collects whatever a keyboard produced. Capped because a note is a sentence
+ * about one answer, and anything past this is a paste.
+ */
+const maxNoteLength = 500;
+
+function readNote(note: string | null): string | null {
+  if (note == null) {
+    return null;
+  }
+
+  const text = note.replace(/\s+/gu, " ").trim();
+
+  return text.length === 0 ? null : text.slice(0, maxNoteLength);
 }
 
 /**
@@ -305,12 +334,14 @@ export function buildGuidanceLabel({
   verdict,
   recordedAt,
   shouldHaveChosen = null,
+  note = null,
   enabled = false,
 }: {
   snapshot: LabelSource;
   verdict: GuidanceVerdict;
   recordedAt: string;
   shouldHaveChosen?: ShouldHaveChosen | null;
+  note?: string | null;
   /**
    * Whether this build keeps anything. Defaults to no.
    *
@@ -394,5 +425,6 @@ export function buildGuidanceLabel({
     chosen,
     refusal: chosen == null ? snapshot.guidanceProviderError : null,
     shouldHaveChosen: correction,
+    note: readNote(note),
   };
 }

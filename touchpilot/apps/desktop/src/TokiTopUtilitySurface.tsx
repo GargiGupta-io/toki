@@ -13,6 +13,7 @@ import {
 import type { CameraPermissionState, CameraStreamStatus } from "@toki/shared";
 
 import { firstRunColours, findColour, type FirstRunColourId } from "./firstRun";
+import { labellingBuild } from "./labellingBuild";
 
 import type { TokiTopStatusModel, TopUtilityMode } from "./topUtility";
 import "./TokiTopUtilitySurface.css";
@@ -106,6 +107,24 @@ export type UtilityUpgrade = {
   onUpgrade: (() => void) | null;
 };
 
+/**
+ * Saying whether Toki was right, without leaving the screen it was right about.
+ *
+ * This lived in the debug window, which meant switching windows after every
+ * command to press one button. That is enough friction to stop anybody after a
+ * dozen, and the data only exists if somebody keeps pressing -- so the control
+ * moved to the one surface that is already open.
+ *
+ * Null in anything that ships. Developer builds only.
+ */
+export type UtilityLabelling = {
+  note: string;
+  /** What happened to the last press. Null when nothing has been pressed. */
+  status: string | null;
+  onNoteChange: (value: string) => void;
+  onVerdict: (verdict: "useful" | "wrong") => void;
+};
+
 /** The things configured once and then forgotten. */
 export type UtilitySetup = {
   keyStatusText: string;
@@ -161,6 +180,7 @@ export function TokiTopUtilitySurface({
   textCommand,
   upgrade,
   creatureColour,
+  labelling,
   onVoicePressStart,
   onVoicePressEnd,
   onRefreshCapture,
@@ -190,6 +210,8 @@ export function TokiTopUtilitySurface({
   upgrade: UtilityUpgrade | null;
   /** The creature's colour, and how to change it. */
   creatureColour: UtilityColour;
+  /** Null in anything that ships. */
+  labelling: UtilityLabelling | null;
   onVoicePressStart: () => void;
   onVoicePressEnd: () => void;
   onRefreshCapture: () => void;
@@ -246,6 +268,8 @@ export function TokiTopUtilitySurface({
     textCommand.open,
     textCommand.error,
     colourOpen,
+    labelling != null,
+    labelling?.status,
   );
 
   const visibleStatus =
@@ -434,6 +458,39 @@ export function TokiTopUtilitySurface({
               <small>{voiceMessage}</small>
             </span>
           </button>
+
+          {labellingBuild && labelling != null && (
+            /*
+              Under the talk button, where the answer it is judging already is.
+              Two words and a sentence: the words are the measurement and the
+              sentence is what catches the case the words cannot -- a control
+              that was never collected has no id to point at.
+            */
+            <form
+              className="toki-labelling"
+              onSubmit={(event) => {
+                event.preventDefault();
+                labelling.onVerdict("wrong");
+              }}
+            >
+              <input
+                type="text"
+                value={labelling.note}
+                placeholder="What should it have done?"
+                aria-label="A note about this answer"
+                spellCheck={false}
+                autoComplete="off"
+                onChange={(event) => labelling.onNoteChange(event.target.value)}
+              />
+              <button type="button" onClick={() => labelling.onVerdict("useful")}>
+                useful
+              </button>
+              <button type="button" onClick={() => labelling.onVerdict("wrong")}>
+                wrong
+              </button>
+              {labelling.status != null && <small>{labelling.status}</small>}
+            </form>
+          )}
 
           <div className="toki-actions">
             <IconButton
