@@ -212,3 +212,41 @@ test("readers and writers all go through the vault", () => {
     assert.match(body, /cached_keychain_write\(/u, `${writer} must use the vault`);
   }
 });
+
+/**
+ * Asking about something circled with a trackpad.
+ *
+ * The circle sets a real, validated lock and opens the microphone by itself --
+ * hold, circle, ask, let go, one gesture. The explanation then read the lock
+ * out of the voice command's gesture context, which is filled by a hand pinch
+ * and by nothing else, so the trackpad route locked the region, listened, and
+ * answered "please lock the control again".
+ *
+ * Measured across one session: seven clarifications, every one
+ * `missing_pointer_lock`, with the camera off the whole time and the advice
+ * being to roll a wrist.
+ */
+test("a lock made with the trackpad is a lock the explanation can use", () => {
+  const explain = appSource.slice(
+    appSource.indexOf("async function explainFrozenGesturePointer("),
+    appSource.indexOf("pointerExplanationInFlightRef.current = true"),
+  );
+  assert.notEqual(explain.length, 0, "the explanation entry point must exist");
+
+  assert.match(
+    explain,
+    /command\.gestureContext\?\.lock \?\? gesturePointerLockRef\.current/u,
+    "a hand's own lock still wins, and a trackpad's is still a lock",
+  );
+});
+
+test("being told to lock names a route that works with nothing switched on", () => {
+  // The hand gesture needs the camera. Naming only that one is an instruction
+  // somebody with gestures off cannot carry out, with no hint of why.
+  const clarify = appSource.slice(
+    appSource.indexOf('reason: "missing_pointer_lock"') - 700,
+    appSource.indexOf('reason: "missing_pointer_lock"'),
+  );
+
+  assert.match(clarify, /Command and Right Option/u);
+});

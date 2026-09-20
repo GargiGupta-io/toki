@@ -2333,6 +2333,15 @@ function OverlayWindowApp() {
     useState<GestureVisualAnchor | null>(null);
   const [gesturePointerLock, setGesturePointerLock] =
     useState<PointerLockSnapshot | null>(null);
+  /**
+   * The same lock, readable from a callback.
+   *
+   * `explainFrozenGesturePointer` runs from a voice command rather than from a
+   * render, so it needs the lock that is held now rather than the one that
+   * existed when some closure was made.
+   */
+  const gesturePointerLockRef = useRef<PointerLockSnapshot | null>(null);
+  gesturePointerLockRef.current = gesturePointerLock;
   const [gesturePointerLockFeedback, setGesturePointerLockFeedback] =
     useState<GesturePointerLockFeedback>({
       validation: "idle",
@@ -3995,7 +4004,26 @@ function OverlayWindowApp() {
     intent: PointerExplanationIntent,
   ) {
     const explanationId = `pointer-explanation-${crypto.randomUUID()}`;
-    const lock = command.gestureContext?.lock ?? null;
+    /*
+     * The lock that is held, wherever it came from.
+     *
+     * This used to read only `command.gestureContext`, which is filled by a
+     * hand pinch and by nothing else. A trackpad circle sets a real, validated
+     * lock in `gesturePointerLock` and then opens the microphone by itself --
+     * so circling something and asking about it locked the region, listened,
+     * and then answered "please lock the control again", because it was
+     * looking for the lock in the one place a trackpad never puts it.
+     *
+     * Measured across a real session: seven clarifications, every one of them
+     * `missing_pointer_lock`, while the camera was off the entire time and the
+     * advice was to roll a wrist.
+     *
+     * The gesture context still wins when there is one. It carries the lock as
+     * it was at the moment the hand pinched, which is older and more precise
+     * than whatever is current by the time the sentence finishes.
+     */
+    const lock =
+      command.gestureContext?.lock ?? gesturePointerLockRef.current ?? null;
 
     if (pointerExplanationInFlightRef.current) {
       setPointerExplanation(
@@ -4017,8 +4045,16 @@ function OverlayWindowApp() {
           id: explanationId,
           transcript: command.text,
           lock: null,
+          /*
+           * Both routes, and the one that needs no camera first.
+           *
+           * This named only the hand gesture, which needs the camera running.
+           * Told to somebody with gestures off, it is an instruction that
+           * cannot be carried out and does not say why -- and the trackpad
+           * circle, which works with nothing switched on, went unmentioned.
+           */
           message:
-            "Point at the control, turn that wrist and hold briefly to lock it, then ask again.",
+            "Hold Command and Right Option and circle it, or point and turn your wrist, then ask again.",
           reason: "missing_pointer_lock",
         }),
       );
