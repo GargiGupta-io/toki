@@ -2951,6 +2951,70 @@ fn guidance_label_count(app: tauri::AppHandle) -> Result<usize, String> {
         .count())
 }
 
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OwnWindowRegion {
+    label: String,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
+/// Where Toki's own opaque windows are, in display points.
+///
+/// The screenshot is of the whole display, so Toki's own panel is in it, and
+/// the text recogniser reads the panel's own words back out as candidates.
+/// Measured on a real request: the winning candidate was OCR text reading
+/// "Open the profile menu." at y=119 -- Toki's own rendering of the command --
+/// scoring 124.6 on exact-label plus four goal words plus a matched
+/// action-object pair. It matched the request perfectly by *being* the
+/// request, and it beat every real control on the screen.
+///
+/// The overlay is deliberately not reported. It fills the display and is
+/// transparent, so its rectangle would exclude everything; what it draws is
+/// handled by the caller.
+///
+/// Positions come back in points rather than pixels because that is the space
+/// candidates live in. Dividing by the window's own scale factor rather than a
+/// display's covers a window sitting on a second monitor with a different one.
+#[tauri::command]
+fn toki_own_window_regions(app: tauri::AppHandle) -> Vec<OwnWindowRegion> {
+    let mut regions = Vec::new();
+
+    for (label, window) in app.webview_windows() {
+        if label == "overlay" {
+            continue;
+        }
+
+        if !window.is_visible().unwrap_or(false) {
+            continue;
+        }
+
+        let (Ok(position), Ok(size), Ok(scale)) = (
+            window.outer_position(),
+            window.outer_size(),
+            window.scale_factor(),
+        ) else {
+            continue;
+        };
+
+        if scale <= 0.0 || size.width == 0 || size.height == 0 {
+            continue;
+        }
+
+        regions.push(OwnWindowRegion {
+            label,
+            x: f64::from(position.x) / scale,
+            y: f64::from(position.y) / scale,
+            width: f64::from(size.width) / scale,
+            height: f64::from(size.height) / scale,
+        });
+    }
+
+    regions
+}
+
 fn toki_debug_capture_path(directory: &std::path::Path) -> Option<PathBuf> {
     ["latest-capture.png", "latest-capture.jpg"]
         .into_iter()
@@ -5308,6 +5372,7 @@ pub fn run() {
             quit_toki,
             set_top_utility_height,
             open_settings_window,
+            toki_own_window_regions,
             append_guidance_label,
             guidance_label_count,
             toki_debug_export_status,

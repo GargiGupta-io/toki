@@ -6256,6 +6256,7 @@ function OverlayWindowApp() {
 
   useEffect(() => {
     let unlistenCommand: (() => void) | undefined;
+    let disposedCommands = false;
 
     listen<OverlayCommand>("toki://overlay-command", async (event) => {
       if (event.payload.type === "refresh-capture") {
@@ -6550,6 +6551,28 @@ function OverlayWindowApp() {
       }
     })
       .then((cleanup) => {
+        /*
+         * Registered after this effect was already torn down.
+         *
+         * `listen` resolves a tick later, and this effect re-runs whenever the
+         * debug snapshot changes -- which is many times a second. Without this
+         * check a listener that resolved after its own cleanup was never
+         * removed, so they accumulated, and every command was handled once per
+         * leaked listener.
+         *
+         * Two symptoms, one cause. Pressing a verdict wrote the row two or
+         * three times over. And each leaked listener held a stale
+         * `guidanceRequest`, so the check that a judgement is about the answer
+         * on screen failed inside it -- printing "the screen moved on" about a
+         * perfectly current answer while a live listener wrote the row anyway.
+         *
+         * The other listeners in this file already guard this way.
+         */
+        if (disposedCommands) {
+          cleanup();
+          return;
+        }
+
         unlistenCommand = cleanup;
       })
       .catch(() => {
@@ -6557,6 +6580,7 @@ function OverlayWindowApp() {
       });
 
     return () => {
+      disposedCommands = true;
       unlistenCommand?.();
     };
   }, [

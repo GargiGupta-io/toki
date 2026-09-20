@@ -6,6 +6,7 @@ import type {
 } from "@toki/shared";
 import { fuseCandidateEvidence } from "./candidateFusion";
 import { rankScreenCandidates } from "./candidateRanking";
+import { withoutOwnWindows, type ScreenRegion } from "./ownWindowCandidates";
 
 type ScreenCandidateResult = Pick<
   GuidanceScreenContext,
@@ -29,6 +30,22 @@ export type ScreenCandidateCollection = ScreenCandidateResult & {
 
 const MAX_LIVE_GUIDANCE_CANDIDATES = 20;
 
+/**
+ * Where Toki's own windows are, so its evidence can exclude itself.
+ *
+ * Asked for per request rather than cached: the panel changes height as its
+ * content does, and it is exactly the window whose text keeps turning up as a
+ * candidate. A failure here filters nothing, because being unable to find its
+ * own geometry is not a reason to blank the screen.
+ */
+async function readOwnWindowRegions(): Promise<ScreenRegion[]> {
+  try {
+    return await invoke<ScreenRegion[]>("toki_own_window_regions");
+  } catch {
+    return [];
+  }
+}
+
 export async function collectScreenCandidatesForGuidance(
   screenshot: ScreenshotCapture,
   display: DisplayContext,
@@ -47,8 +64,22 @@ export async function collectScreenCandidatesForGuidance(
         appName: appName ?? screenshot.activeWindow?.appName,
       },
     });
+    /*
+     * Toki's own panel is removed before anything else looks at the list.
+     *
+     * The screenshot is of the whole display, so the panel is in it and the
+     * text recogniser reads its words back out -- and the panel renders the
+     * command, so the candidate matches the request perfectly by being the
+     * request. Measured: that candidate scored 124.6 and beat every real
+     * control on the screen.
+     *
+     * Dropped before ranking rather than after, so the echo never competes for
+     * one of the twenty places that go to the model, and before fusion so it
+     * cannot merge with a real control and drag it along.
+     */
+    const ownWindows = await readOwnWindowRegions();
     const fused = fuseCandidateEvidence(
-      result.candidates,
+      withoutOwnWindows(result.candidates ?? [], ownWindows),
       result.candidateSource ?? "none",
       screenshot.capturedAt,
     );

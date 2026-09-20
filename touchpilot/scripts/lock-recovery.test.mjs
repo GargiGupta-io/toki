@@ -250,3 +250,28 @@ test("being told to lock names a route that works with nothing switched on", () 
 
   assert.match(clarify, /Command and Right Option/u);
 });
+
+/**
+ * One command, handled once.
+ *
+ * `listen` resolves a tick after it is called, and the overlay-command effect
+ * re-runs whenever the debug snapshot changes -- many times a second. A
+ * listener that resolved after its own cleanup had run was never removed, so
+ * they accumulated.
+ *
+ * Two symptoms, one cause, both seen in a real session: pressing a verdict
+ * wrote the row two and three times over, and each leaked listener held a
+ * stale request, so the check that a judgement is about the answer on screen
+ * failed inside it -- printing "the screen moved on" about a perfectly current
+ * answer while a live listener wrote the row anyway.
+ */
+test("a listener that arrives after its own cleanup is thrown away", () => {
+  const effect = appSource.slice(
+    appSource.indexOf('listen<OverlayCommand>("toki://overlay-command"'),
+    appSource.indexOf("overlaySnapshot,\n    debugSnapshot,"),
+  );
+  assert.notEqual(effect.length, 0, "the overlay-command effect must exist");
+
+  assert.match(effect, /if \(disposedCommands\) \{\s*cleanup\(\);/u);
+  assert.match(effect, /disposedCommands = true;/u);
+});
