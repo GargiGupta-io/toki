@@ -7,6 +7,7 @@ import {
   creatureBaseHex,
   creatureTintFor,
   identityTint,
+  isIdentityTint,
   isLiteralColourState,
   rgbToHsl,
   tintColour,
@@ -39,9 +40,9 @@ test("every choice is a real change, including the default one", () => {
   for (const option of firstRunColours) {
     const tint = creatureTintFor(option.id);
     assert.equal(
-      tint.saturationScale < 0.95,
-      true,
-      `${option.id} must soften the creature`,
+      isIdentityTint(tint),
+      false,
+      `${option.id} must actually move the creature`,
     );
   }
 
@@ -63,26 +64,25 @@ test("every state turns by the same angle, so the family survives", () => {
   const gapAfter = hueOf(after.thinking) - hueOf(after.idle);
 
   assert.ok(Math.abs(gapBefore - gapAfter) < 1.5, "the spread between states is kept");
-  assert.ok(Math.abs(hueOf(after.idle) - hueOf("#A6DCC6")) < 1.5, "resting becomes the chosen colour");
+  assert.ok(Math.abs(hueOf(after.idle) - hueOf("#3FD9A4")) < 1.5, "resting becomes the chosen colour");
 });
 
-test("every state softens together, and keeps its place in the order", () => {
+test("the spread between states survives being recoloured", () => {
   /*
    * Hue alone used to travel, on the reasoning that moving saturation and
    * lightness makes some choices muddy and others fluorescent. That holds for
-   * arbitrary colours; it does not hold for a set chosen to be soft, and hue
-   * alone cannot make a fully saturated blob quiet.
+   * arbitrary colours and not for a chosen set -- and hue alone cannot carry a
+   * colour that is meant to be gentler than the one it was drawn in.
    *
-   * What has to survive is the *order*: a listening creature is brighter than
-   * a resting one, and a glance at it is informative because of that. The
-   * absolute values are allowed to move; the relationship is not.
+   * What has to survive is the *spread*: a listening creature is a different
+   * tone from a resting one, and a glance at it is informative because of
+   * that. The absolute values are allowed to move; the distance is not.
    */
   for (const option of firstRunColours) {
     const tint = creatureTintFor(option.id);
     const idle = hslOf(tintColour("#2A9BFF", tint));
     const listening = hslOf(tintColour("#24BEFF", tint));
 
-    assert.ok(idle.s < 0.92, `${option.id} rests softer than it was drawn`);
     // The gap, not the direction: listening is a different tone from resting,
     // and softening must not collapse the two into one.
     const gapBefore = hslOf("#24BEFF").l - hslOf("#2A9BFF").l;
@@ -94,9 +94,13 @@ test("every state softens together, and keeps its place in the order", () => {
   }
 });
 
-test("softening stops short of grey and short of invisible", () => {
-  // Grey is what this interface uses for paused, and a creature pale enough to
-  // vanish into a white document is worse than a loud one.
+test("no choice can reach grey or vanish into a white page", () => {
+  /*
+   * Grey is what this interface uses for paused, so a creature that reached it
+   * would be reporting a state it is not in. And the first pastel set proved
+   * the other end: chalky enough and the creature washes out against a dark
+   * window and reads as switched off. These are the rails, not the target.
+   */
   for (const option of firstRunColours) {
     const { s, l } = hslOf(tintColour("#2A9BFF", creatureTintFor(option.id)));
 

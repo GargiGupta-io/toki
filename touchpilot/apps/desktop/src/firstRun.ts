@@ -34,24 +34,30 @@ export type FirstRunStep =
  * makes them point at the one they like and move on, which is the whole
  * intention of asking at the start rather than burying it in settings.
  *
- * Pastels, because this thing is drawn on top of whatever somebody is working
- * on all day. The old set was fully saturated -- a pure blue, a pure green --
- * which is right for a mark that must be noticed once and wrong for a creature
- * that is always there. The saturated rose was worse than loud: red is what
+ * Soft in hue, not soft in strength. The old set was a pure blue, a pure green
+ * and a pure rose -- right for a mark meant to be noticed once, wrong for a
+ * creature that is always there. The rose was worse than loud: red is what
  * this interface uses to mean something failed, so a rose creature made every
- * annotation it drew read as an error.
+ * card it drew read as an error.
  *
- * Measured against the colour the creature is drawn in (#2A9BFF, saturation
- * 1.00, lightness 0.58) these sit at 0.42-0.55 saturation and 0.71-0.83
- * lightness -- soft enough to sit under text, still coloured enough to find.
+ * The first attempt at fixing that went too far the other way. Chalky pastels
+ * at 0.42-0.55 saturation left a creature that washed out against a dark
+ * window and read as switched off rather than resting. A thing whose whole job
+ * is to be found on a busy screen cannot be quiet to the point of vanishing.
+ *
+ * So: the gentler hues, at strength. Measured against the colour the creature
+ * is drawn in (#2A9BFF, saturation 1.00, lightness 0.58) these sit at
+ * 0.67-1.00 saturation and 0.55-0.77 lightness -- every one of them reads as
+ * its own colour at a glance, and none of them is the pure primary that made
+ * the old set shout.
  *
  * Periwinkle is first and is the default.
  */
 export const firstRunColours = Object.freeze([
-  { id: "periwinkle", label: "Periwinkle", hex: "#8E9DDE" },
-  { id: "sky", label: "Sky", hex: "#9FC7E0" },
-  { id: "mint", label: "Mint", hex: "#A6DCC6" },
-  { id: "blossom", label: "Blossom", hex: "#E6C2D8" },
+  { id: "periwinkle", label: "Periwinkle", hex: "#7B87F5" },
+  { id: "sky", label: "Sky", hex: "#49C6F7" },
+  { id: "mint", label: "Mint", hex: "#3FD9A4" },
+  { id: "blossom", label: "Blossom", hex: "#FF8AD0" },
 ] as const);
 
 export type FirstRunColourId = (typeof firstRunColours)[number]["id"];
