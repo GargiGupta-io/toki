@@ -275,3 +275,29 @@ test("a listener that arrives after its own cleanup is thrown away", () => {
   assert.match(effect, /if \(disposedCommands\) \{\s*cleanup\(\);/u);
   assert.match(effect, /disposedCommands = true;/u);
 });
+
+/**
+ * A circled region is a locked control as far as routing is concerned.
+ *
+ * Fixing where the explanation reads the lock from was not enough: the router
+ * decides whether to call the explanation at all, and it asked the same
+ * hand-only question. So "what is this?" after a trackpad circle went to
+ * guidance, which searched the screen for a control named "So, what is this?"
+ * and correctly failed to find one.
+ */
+test("the router counts a trackpad lock as a lock", () => {
+  const routing = appSource.slice(
+    appSource.indexOf("const shouldExplainPointer = shouldRoutePointerExplanation("),
+  );
+  const decision = appSource.slice(
+    appSource.indexOf("const hasFrozenLock ="),
+    appSource.indexOf("const shouldExplainPointer = shouldRoutePointerExplanation("),
+  );
+
+  assert.notEqual(decision.length, 0, "the lock question must be asked once");
+  assert.match(
+    decision,
+    /command\.gestureContext != null \|\|\s*gesturePointerLockRef\.current != null/u,
+  );
+  assert.match(routing.slice(0, 200), /hasFrozenLock/u);
+});

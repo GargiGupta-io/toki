@@ -6670,9 +6670,25 @@ function OverlayWindowApp() {
     }));
     const cameraControlIntent = classifyCameraGestureVoiceCommand(command.text);
     const pointerIntent = classifyPointerExplanationCommand(command.text);
+    /*
+     * Is anything locked -- by either instrument.
+     *
+     * This asked `command.gestureContext != null`, which is set by a hand
+     * pinch and by nothing else. A trackpad circle sets a real, validated lock
+     * and opens the microphone by itself, so circling something and saying
+     * "what is this?" was told nothing was locked, routed to guidance, and
+     * answered by searching the screen for a control named "So, what is
+     * this?" -- which of course is not there.
+     *
+     * The same question the explanation itself now asks, asked in the one
+     * place that decides whether to ask it at all. Fixing the lookup inside
+     * the explanation was not enough while the router never called it.
+     */
+    const hasFrozenLock =
+      command.gestureContext != null || gesturePointerLockRef.current != null;
     const shouldExplainPointer = shouldRoutePointerExplanation(
       pointerIntent,
-      command.gestureContext != null,
+      hasFrozenLock,
     );
     const routingPromise = cameraControlIntent
       ? Promise.resolve().then(() => {
