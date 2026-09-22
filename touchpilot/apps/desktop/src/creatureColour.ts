@@ -2,7 +2,7 @@
 // Source-available for evaluation only; see LICENSE at the repository root.
 // Not open source: no redistribution, derivative works, or presenting as your own.
 
-import { defaultColourId, findColour, type FirstRunColourId } from "./firstRun";
+import { findColour, type FirstRunColourId } from "./firstRun";
 
 /**
  * Making the chosen colour the creature's colour.
@@ -117,15 +117,108 @@ function toHex({ r, g, b }: Rgb): string {
  * in -- so somebody who skips the question, or picks the first option, gets
  * exactly what was drawn.
  */
-export function hueShiftFor(colour: FirstRunColourId): number {
-  const from = parseColour(findColour(defaultColourId).hex);
+/**
+ * The colour the creature's own palette is written in.
+ *
+ * Every fill and shadow in the visual tables was picked against this blue, so
+ * it is the thing a choice is measured *from* -- not the default choice, which
+ * is now a pastel and therefore a real transform like any other. Keeping the
+ * two apart is what lets the default option change the creature at all; when
+ * they were the same value, choosing the default meant multiplying by one.
+ */
+export const creatureBaseHex = "#2A9BFF";
+
+/**
+ * How far a chosen colour moves the creature's whole palette.
+ *
+ * Hue alone was not enough. The creature is always on screen, over somebody
+ * else's work, and a fully saturated blob is loud whatever hue it is -- so the
+ * tint carries how vivid and how light the choice is as well, as ratios rather
+ * than as absolutes. Each state keeps its own relationship to the others: a
+ * listening creature stays brighter than a resting one, it is just that both
+ * are softer.
+ *
+ * Bounded at both ends. Saturation cannot fall far enough to become grey,
+ * because grey is what this interface uses for paused, and lightness cannot
+ * rise far enough to vanish into a white document.
+ */
+export type CreatureTint = {
+  hue: number;
+  saturationScale: number;
+  lightnessLift: number;
+};
+
+export const identityTint: CreatureTint = Object.freeze({
+  hue: 0,
+  saturationScale: 1,
+  lightnessLift: 0,
+});
+
+/** Below this a colour stops reading as a colour. */
+const minimumSaturation = 0.3;
+/** Above this a pale creature disappears into a white page. */
+const maximumLightness = 0.82;
+/**
+ * The most a choice may lighten the palette.
+ *
+ * Clamping the *result* is not enough. The palest option lifts by 0.25, which
+ * pushes resting and listening both into the ceiling and flattens them into
+ * the same value -- and the difference between those two states is the thing a
+ * glance at the creature reads. Limiting the lift keeps every state under the
+ * ceiling, so the spread between them survives being softened.
+ */
+const maximumLightnessLift = 0.2;
+
+export function creatureTintFor(colour: FirstRunColourId): CreatureTint {
+  const from = parseColour(creatureBaseHex);
   const to = parseColour(findColour(colour).hex);
 
   if (from == null || to == null) {
-    return 0;
+    return identityTint;
   }
 
-  return rgbToHsl(to).h - rgbToHsl(from).h;
+  const base = rgbToHsl(from);
+  const chosen = rgbToHsl(to);
+
+  return {
+    hue: chosen.h - base.h,
+    saturationScale: base.s === 0 ? 1 : chosen.s / base.s,
+    lightnessLift: Math.min(maximumLightnessLift, chosen.l - base.l),
+  };
+}
+
+export function isIdentityTint(tint: CreatureTint): boolean {
+  return (
+    tint.hue === 0 && tint.saturationScale === 1 && tint.lightnessLift === 0
+  );
+}
+
+function tintHsl(hsl: Hsl, tint: CreatureTint): Hsl {
+  return {
+    h: hsl.h + tint.hue,
+    s: Math.max(minimumSaturation, Math.min(1, hsl.s * tint.saturationScale)),
+    l: Math.max(0, Math.min(maximumLightness, hsl.l + tint.lightnessLift)),
+  };
+}
+
+/** Turn and soften one colour. */
+export function tintColour(value: string, tint: CreatureTint): string {
+  const rgb = parseColour(value);
+
+  if (rgb == null || isIdentityTint(tint)) {
+    return value;
+  }
+
+  const hsl = rgbToHsl(rgb);
+
+  // A grey has no hue to turn and no colour to soften. Tinting one would
+  // invent a colour where the design deliberately had none -- the paused
+  // state, for instance.
+  if (hsl.s === 0) {
+    return value;
+  }
+
+  return toHex(hslToRgb(tintHsl(hsl, tint)));
 }
 
 /** Turn one colour by an angle, keeping how vivid and how light it is. */
@@ -153,12 +246,12 @@ export function rotateHue(value: string, degrees: number): string {
  * Shadows carry the creature's colour too -- a blue creature casts a blue-black
  * shadow, and leaving them behind puts a blue halo under a green blob.
  */
-export function rotateRgba(value: string, degrees: number): string {
+export function tintRgba(value: string, tint: CreatureTint): string {
   const match = /^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)\s*(?:[,/]\s*([\d.]+))?\s*\)$/iu.exec(
     value.trim(),
   );
 
-  if (match == null || degrees === 0) {
+  if (match == null || isIdentityTint(tint)) {
     return value;
   }
 
@@ -173,7 +266,7 @@ export function rotateRgba(value: string, degrees: number): string {
     return value;
   }
 
-  const turned = hslToRgb({ ...hsl, h: hsl.h + degrees });
+  const turned = hslToRgb(tintHsl(hsl, tint));
   const alpha = match[4];
 
   return alpha == null
@@ -208,15 +301,15 @@ export type ColourableVisual = {
 export function applyCreatureColour<T extends ColourableVisual>(
   visual: T,
   state: string,
-  degrees: number,
+  tint: CreatureTint,
 ): T {
-  if (degrees === 0 || isLiteralColourState(state)) {
+  if (isIdentityTint(tint) || isLiteralColourState(state)) {
     return visual;
   }
 
   return {
     ...visual,
-    fillColor: rotateHue(visual.fillColor, degrees),
-    shadowColor: rotateRgba(visual.shadowColor, degrees),
+    fillColor: tintColour(visual.fillColor, tint),
+    shadowColor: tintRgba(visual.shadowColor, tint),
   };
 }

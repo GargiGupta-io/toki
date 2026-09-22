@@ -214,7 +214,7 @@ import {
   isFirstRunVisible,
   type FirstRunColourId,
 } from "./firstRun";
-import { hueShiftFor, rotateHue } from "./creatureColour";
+import { creatureTintFor, tintColour } from "./creatureColour";
 import { idleCreatureColour } from "./BlobPuck";
 import { arrivalAt, idleArrival, type ArrivalState } from "./creatureArrival";
 import {
@@ -2861,14 +2861,14 @@ function OverlayWindowApp() {
    * here through the shared store rather than as a prop -- and it changes only
    * during an introduction, which ends with this window reloading anyway.
    */
-  const [creatureHueShift, setCreatureHueShift] = useState(() =>
-    hueShiftFor(readFirstRun().colour),
+  const [creatureTint, setCreatureTint] = useState(() =>
+    creatureTintFor(readFirstRun().colour),
   );
 
   useEffect(() => {
     const unlisten = listen<{ colour: FirstRunColourId }>(
       "toki://creature-colour",
-      (event) => setCreatureHueShift(hueShiftFor(event.payload.colour)),
+      (event) => setCreatureTint(creatureTintFor(event.payload.colour)),
     );
 
     return () => {
@@ -6824,7 +6824,7 @@ function OverlayWindowApp() {
               }
         }
         viewport={viewport}
-        colour={rotateHue(idleCreatureColour, creatureHueShift)}
+        colour={tintColour(idleCreatureColour, creatureTint)}
         heard={guidanceRequest?.goal ?? null}
       />
       <TokiGuidanceSpotlight
@@ -6834,7 +6834,7 @@ function OverlayWindowApp() {
         pointer={null}
         viewport={viewport}
         // One voice. The same colour the blob and its trail are painted in.
-        colour={rotateHue(idleCreatureColour, creatureHueShift)}
+        colour={tintColour(idleCreatureColour, creatureTint)}
       />
       <TokiSelectionTrail
         /*
@@ -6863,7 +6863,7 @@ function OverlayWindowApp() {
         // The creature's own colour, including whatever was chosen when Toki
         // was first met. A trail in a different colour is a second thing on
         // screen rather than a wake off the first.
-        colour={rotateHue(idleCreatureColour, creatureHueShift)}
+        colour={tintColour(idleCreatureColour, creatureTint)}
       />
       <TokiCreatureLayer
         state={tokiCreatureState}
@@ -6876,7 +6876,7 @@ function OverlayWindowApp() {
         />
         <BlobPuck
           arrival={arrival}
-          hueShift={creatureHueShift}
+          tint={creatureTint}
           creatureState={tokiCreatureState}
           motion={puckMotion}
           pointerShadow={sprungPointerShadow ?? pointerShadow}

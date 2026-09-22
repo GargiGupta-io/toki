@@ -6,7 +6,7 @@ import {
   idleArrival,
   type ArrivalState,
 } from "./creatureArrival";
-import { applyCreatureColour } from "./creatureColour";
+import { applyCreatureColour, identityTint, type CreatureTint } from "./creatureColour";
 import {
   clampPuckCenterToViewport,
   pointerShadowGeometry,
@@ -252,7 +252,7 @@ export function BlobPuck({
   splitVisual,
   lockState,
   target,
-  hueShift = 0,
+  tint = identityTint,
   arrival = idleArrival,
 }: {
   creatureState?: TokiCreatureState;
@@ -263,7 +263,7 @@ export function BlobPuck({
   lockState: GesturePuckLockState;
   target: TargetBox | null;
   /** How far to turn the creature's colours. Zero is the colour it was drawn in. */
-  hueShift?: number;
+  tint?: CreatureTint;
   /**
    * The one-off journey from the middle of the screen to the notch, at the end
    * of the introduction. Idle every other second of the creature's life.
@@ -298,7 +298,7 @@ export function BlobPuck({
    * still has to be able to say them.
    */
   const visual = {
-    ...applyCreatureColour(blobPuckVisuals[mode], mode, hueShift),
+    ...applyCreatureColour(blobPuckVisuals[mode], mode, tint),
     ...blobPuckLockVisuals[lockState],
   };
   const gesture = creatureState?.gesture;

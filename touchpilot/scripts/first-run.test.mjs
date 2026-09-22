@@ -71,18 +71,21 @@ test("permissions are last, and are not a screen in this window", () => {
 test("choosing a colour does not advance", () => {
   // The creature changes under the dots so the choice can be seen, and changed,
   // before it is taken.
-  const state = chooseColour({ ...initialFirstRun, step: "colour" }, "amber");
+  const state = chooseColour({ ...initialFirstRun, step: "colour" }, "sky");
 
-  assert.equal(state.colour, "amber");
+  assert.equal(state.colour, "sky");
   assert.equal(state.step, "colour");
 });
 
-test("blue is the default, so skipping changes nothing", () => {
-  // Anybody who does not care ends up with the creature exactly as it already
-  // looks.
-  assert.equal(defaultColourId, "blue");
-  assert.equal(firstRunColours[0].id, "blue");
-  assert.equal(findColour(defaultColourId).hex, "#2A9BFF");
+test("the default is the first option, and it is a pastel like the rest", () => {
+  /*
+   * It used to be the colour the creature is drawn in, so skipping the
+   * question changed nothing. The options are pastels now and the default is
+   * one of them -- softening is the point, and an unsoftened default would
+   * make the loudest creature the one nobody chose.
+   */
+  assert.equal(defaultColourId, firstRunColours[0].id);
+  assert.notEqual(findColour(defaultColourId).hex, "#2A9BFF");
 });
 
 test("four colours, not a picker", () => {
@@ -98,19 +101,19 @@ test("decisions are remembered, the position is not", () => {
   // the middle of a sentence -- and the steps it replays are three clicks.
   const storage = fakeStorage();
   writeFirstRun(
-    { step: "colour", signedIn: true, colour: "green" },
+    { step: "colour", signedIn: true, colour: "mint" },
     storage,
   );
 
   const restored = readFirstRun(storage);
-  assert.equal(restored.colour, "green");
+  assert.equal(restored.colour, "mint");
   assert.equal(restored.step, "welcome", "position is not resumed");
 });
 
 test("a finished first run does not come back", () => {
   const storage = fakeStorage();
   writeFirstRun(
-    { step: "handoff", signedIn: true, colour: "rose" },
+    { step: "handoff", signedIn: true, colour: "blossom" },
     storage,
   );
 
@@ -142,7 +145,7 @@ test("the introduction can be replayed", () => {
   // install, which means the flow most likely to be broken is the one nobody
   // ever looks at again.
   const storage = {
-    store: { "toki.firstRun": JSON.stringify({ completed: true, colour: "rose" }) },
+    store: { "toki.firstRun": JSON.stringify({ completed: true, colour: "blossom" }) },
     getItem(key) { return this.store[key] ?? null; },
     removeItem(key) { delete this.store[key]; },
   };

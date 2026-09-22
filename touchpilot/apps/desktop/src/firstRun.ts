@@ -34,19 +34,29 @@ export type FirstRunStep =
  * makes them point at the one they like and move on, which is the whole
  * intention of asking at the start rather than burying it in settings.
  *
- * Blue is first and is the default, so anybody who skips this ends up with the
- * creature exactly as it already looks.
+ * Pastels, because this thing is drawn on top of whatever somebody is working
+ * on all day. The old set was fully saturated -- a pure blue, a pure green --
+ * which is right for a mark that must be noticed once and wrong for a creature
+ * that is always there. The saturated rose was worse than loud: red is what
+ * this interface uses to mean something failed, so a rose creature made every
+ * annotation it drew read as an error.
+ *
+ * Measured against the colour the creature is drawn in (#2A9BFF, saturation
+ * 1.00, lightness 0.58) these sit at 0.42-0.55 saturation and 0.71-0.83
+ * lightness -- soft enough to sit under text, still coloured enough to find.
+ *
+ * Periwinkle is first and is the default.
  */
 export const firstRunColours = Object.freeze([
-  { id: "blue", label: "Blue", hex: "#2A9BFF" },
-  { id: "green", label: "Green", hex: "#30D158" },
-  { id: "amber", label: "Amber", hex: "#FFB63F" },
-  { id: "rose", label: "Rose", hex: "#FF5470" },
+  { id: "periwinkle", label: "Periwinkle", hex: "#8E9DDE" },
+  { id: "sky", label: "Sky", hex: "#9FC7E0" },
+  { id: "mint", label: "Mint", hex: "#A6DCC6" },
+  { id: "blossom", label: "Blossom", hex: "#E6C2D8" },
 ] as const);
 
 export type FirstRunColourId = (typeof firstRunColours)[number]["id"];
 
-export const defaultColourId: FirstRunColourId = "blue";
+export const defaultColourId: FirstRunColourId = "periwinkle";
 
 export type FirstRunState = {
   step: FirstRunStep;
