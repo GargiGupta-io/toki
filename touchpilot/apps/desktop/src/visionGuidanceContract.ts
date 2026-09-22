@@ -47,9 +47,36 @@ export type VisionAlternative = VisionTarget & {
   reason?: string;
 };
 
+/**
+ * The control that opens the way to something not on this screen.
+ *
+ * Different from an alternative, and the difference is the whole point. An
+ * alternative says "perhaps you meant this instead". This says "what you asked
+ * for is real, it is not here, and *this* is how you get to it" -- which is
+ * the answer somebody asking "where do I sign out?" actually needs, because
+ * sign-out is almost never on the screen where the question occurs to them.
+ *
+ * Toki had both halves of this and joined neither. The model was already
+ * saying "it may be inside a menu or section that isn't open" in its own
+ * reason text, and the screen already had the avatar that opens that menu
+ * collected as evidence. What came out was "I can't see it", which is the one
+ * useless thing to say to somebody who already knows they cannot see it.
+ *
+ * Step-by-step is the product. In most applications the thing being asked
+ * about is two clicks away behind a menu nobody has opened yet, so an answer
+ * that only works when the target is already visible answers the easy
+ * question and abandons the common one.
+ */
+export type VisionRoute = VisionTarget & {
+  /** What this opens, and why it leads where they asked. Shown to the person. */
+  reason?: string;
+};
+
 export type VisionTargetResponse = {
   target?: VisionTarget | null;
   alternatives?: VisionAlternative[] | null;
+  /** Only ever set when target is null: the way to reach what was asked for. */
+  stepToward?: VisionRoute | null;
   confidence?: number;
   reason?: string;
   risk?: RiskClass;
@@ -63,7 +90,14 @@ const VISION_TARGET_ID = "vision-model-target";
 export const VISION_TARGET_OUTPUT_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["target", "alternatives", "confidence", "reason", "risk"],
+  required: [
+    "target",
+    "alternatives",
+    "stepToward",
+    "confidence",
+    "reason",
+    "risk",
+  ],
   properties: {
     target: {
       anyOf: [
@@ -121,6 +155,41 @@ export const VISION_TARGET_OUTPUT_SCHEMA = {
           reason: { type: "string" },
         },
       },
+    },
+    /**
+     * The way to reach something that is not on this screen.
+     *
+     * Required and nullable for the same reason `alternatives` is: a field a
+     * model may omit is a field it will omit, and "there is no route from
+     * here" is a real answer that has to be distinguishable from not having
+     * been asked.
+     */
+    stepToward: {
+      anyOf: [
+        { type: "null" },
+        {
+          type: "object",
+          additionalProperties: false,
+          required: [
+            "candidateId",
+            "centerX",
+            "centerY",
+            "width",
+            "height",
+            "label",
+            "reason",
+          ],
+          properties: {
+            candidateId: { type: "string" },
+            centerX: { type: "number" },
+            centerY: { type: "number" },
+            width: { type: "number" },
+            height: { type: "number" },
+            label: { type: "string" },
+            reason: { type: "string" },
+          },
+        },
+      ],
     },
     confidence: { type: "number", minimum: 0, maximum: 1 },
     reason: { type: "string" },
@@ -558,6 +627,9 @@ export function createVisionLocalizationPrompt(request: GuidanceRequest) {
      * suggestion is worse than none: it sends somebody to click something they
      * did not ask for, in an application they do not yet know.
      */
+    "When target is null and one visible control would OPEN the way to what was asked -- a menu, a tab, a section, an account avatar, a settings entry -- set stepToward to that control and say in its reason what it opens and why it leads there. This is the common case, not the rare one: in most applications the thing being asked about is behind a menu nobody has opened yet.",
+    "stepToward is a route, not a guess. Use it only when you are confident the asked-for thing lives behind that control. If you merely think the person may have meant something else, leave stepToward null and use alternatives instead.",
+    "When target is not null, stepToward must be null.",
     "When target is null, fill alternatives with up to 3 controls that ARE visible and are the closest in purpose to what was asked -- including a menu or section that would plausibly contain it.",
     "Each alternative needs a reason written to the user in one short sentence, saying what it does and why it might be what they meant.",
     "Offer nothing rather than something unrelated. Return alternatives as an empty array when nothing on screen is close.",
@@ -732,23 +804,66 @@ export function createVisionGuidanceResponse(
     }
 
     const risk = parsed.risk ?? "safe_navigation";
-    const step: GuidanceStep | undefined =
-      target == null
+    /*
+     * The way there, when the thing itself is not here.
+     *
+     * Pointed at like any other target rather than described, because a route
+     * is only useful if somebody can see where to click -- and going through
+     * the same step means it gets the same geometry checks, the same safety
+     * class and the same rendering as a direct answer.
+     *
+     * The instruction says both halves. "Click Account" on its own looks like
+     * Toki misheard; "Open Account -- sign out is inside" is the sentence a
+     * person actually wanted, and it is honest that this is step one rather
+     * than the answer.
+     */
+    const route =
+      target != null || parsed.stepToward == null
         ? undefined
-        : {
+        : resolveVisionTargetToDisplay(parsed.stepToward, request)?.target;
+    const asked = request.goal?.trim();
+    const step: GuidanceStep | undefined =
+      target != null
+        ? {
             instruction: `Click ${target.label}.`,
             target,
             confidence,
             risk,
             requiresConfirmation: requiresTargetRevealAcknowledgment(risk),
-          };
+          }
+        : route == null
+          ? undefined
+          : {
+              instruction: `Open ${route.label} — ${
+                parsed.stepToward?.reason?.trim() ||
+                (asked ? `${asked} is in there` : "what you asked for is in there")
+              }.`,
+              target: route,
+              confidence,
+              risk,
+              requiresConfirmation: requiresTargetRevealAcknowledgment(risk),
+            };
     const result: GuidanceResult = {
-      mode: step == null || confidence < 0.45 ? "clarify" : "guide",
+      /*
+       * A route is allowed through on its own confidence.
+       *
+       * The model is told to score its confidence in finding the *asked-for*
+       * control, and when that control is off screen the honest score is low --
+       * so a route arrived with the number that refuses it. The confidence in
+       * "this menu leads there" is a different question, and holding the route
+       * to the answer's score means never showing one.
+       */
+      mode:
+        step == null || (route == null && confidence < 0.45)
+          ? "clarify"
+          : "guide",
       summary:
         parsed.reason?.trim() ||
         (step == null
           ? "The vision provider could not identify a grounded target."
-          : `Vision provider selected ${target?.label ?? "a target"}.`),
+          : route != null
+            ? `Not on this screen; ${route.label} leads to it.`
+            : `Vision provider selected ${target?.label ?? "a target"}.`),
       step,
     };
     const validation = validateGuidanceResult(result);

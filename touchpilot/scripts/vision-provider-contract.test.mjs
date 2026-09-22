@@ -858,3 +858,114 @@ test("the model is told which evidence is clickable and which is only words", ()
   assert.match(prompt, /NEVER target static text/u);
   assert.match(prompt, /target the control that switches to it/u);
 });
+
+/**
+ * "Where do I sign out?" must point at the way there.
+ *
+ * Sign-out is almost never on the screen where the question occurs to someone;
+ * it is behind an avatar or an account menu. Toki had both halves of this and
+ * joined neither -- the model was already writing "it may be inside a menu or
+ * section that isn't open" in its reason, and the avatar that opens that menu
+ * was already collected as evidence. What came out was "I can't see it", which
+ * is the one useless thing to say to somebody who already knows that.
+ */
+
+const routeRequest = { ...createRequest(), goal: "Where do I sign out?" };
+
+test("a route is pointed at, and named as the way rather than the answer", () => {
+  const response = createVisionGuidanceResponse(
+    JSON.stringify({
+      target: null,
+      alternatives: [],
+      stepToward: {
+        candidateId: "",
+        centerX: 960,
+        centerY: 60,
+        width: 32,
+        height: 32,
+        label: "Account",
+        reason: "sign out is inside this menu",
+      },
+      confidence: 0.2,
+      reason: "Sign out is not visible on this screen.",
+      risk: "safe_navigation",
+    }),
+    routeRequest,
+    "gemini-vision",
+    "gemini",
+  );
+
+  assert.notEqual(response.mode, "unavailable");
+  const step = response.result.step;
+  assert.equal(step.target.label, "Account");
+  // Both halves. "Click Account" alone reads as Toki having misheard.
+  assert.match(step.instruction, /^Open Account —/u);
+  assert.match(step.instruction, /sign out is inside this menu/u);
+});
+
+test("a route survives the confidence floor that refuses a missing target", () => {
+  /*
+   * The model scores its confidence in finding the asked-for control, and when
+   * that control is off screen the honest score is low -- 0.2 here. Holding
+   * the route to the answer's score would mean never showing one, which is the
+   * bug this whole field exists to fix.
+   */
+  const response = createVisionGuidanceResponse(
+    JSON.stringify({
+      target: null,
+      alternatives: [],
+      stepToward: {
+        candidateId: "",
+        centerX: 960,
+        centerY: 60,
+        width: 32,
+        height: 32,
+        label: "Account",
+        reason: "sign out is inside",
+      },
+      confidence: 0.1,
+      reason: "not visible",
+      risk: "safe_navigation",
+    }),
+    routeRequest,
+    "gemini-vision",
+    "gemini",
+  );
+
+  assert.notEqual(
+    response.mode,
+    "unavailable",
+    "a low score about the target is not a low score about the route",
+  );
+  assert.equal(response.result.step.target.label, "Account");
+});
+
+test("no target and no route is still a refusal", () => {
+  // The route must not become a way to answer when there is no answer.
+  const response = createVisionGuidanceResponse(
+    JSON.stringify({
+      target: null,
+      alternatives: [],
+      stepToward: null,
+      confidence: 0.1,
+      reason: "not visible",
+      risk: "safe_navigation",
+    }),
+    routeRequest,
+    "gemini-vision",
+    "gemini",
+  );
+
+  assert.equal(response.result?.step, undefined);
+});
+
+test("the model is told a route is a route, not a guess", () => {
+  const prompt = createVisionLocalizationPrompt(routeRequest);
+
+  assert.match(prompt, /stepToward is a route, not a guess/u);
+  assert.match(prompt, /When target is not null, stepToward must be null/u);
+  assert.ok(
+    VISION_TARGET_OUTPUT_SCHEMA.required.includes("stepToward"),
+    "a field a model may omit is a field it will omit",
+  );
+});
