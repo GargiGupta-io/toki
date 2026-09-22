@@ -34,35 +34,53 @@ export type FirstRunStep =
  * makes them point at the one they like and move on, which is the whole
  * intention of asking at the start rather than burying it in settings.
  *
- * Soft in hue, not soft in strength. The old set was a pure blue, a pure green
- * and a pure rose -- right for a mark meant to be noticed once, wrong for a
- * creature that is always there. The rose was worse than loud: red is what
- * this interface uses to mean something failed, so a rose creature made every
- * card it drew read as an error.
+ * A sunset: apricot, coral, mauve, plum.
  *
- * The first attempt at fixing that went too far the other way. Chalky pastels
- * at 0.42-0.55 saturation left a creature that washed out against a dark
- * window and read as switched off rather than resting. A thing whose whole job
- * is to be found on a busy screen cannot be quiet to the point of vanishing.
+ * Warm hues rather than the primaries this started with. The original set was
+ * a pure blue, a pure green and a pure rose -- right for a mark meant to be
+ * noticed once, wrong for a creature that is always there. The rose was worse
+ * than loud: red is what this interface uses to mean something failed, so a
+ * rose creature made every card it drew read as an error.
  *
- * So: the gentler hues, at strength. Measured against the colour the creature
- * is drawn in (#2A9BFF, saturation 1.00, lightness 0.58) these sit at
- * 0.67-1.00 saturation and 0.55-0.77 lightness -- every one of them reads as
- * its own colour at a glance, and none of them is the pure primary that made
- * the old set shout.
+ * Taken from a photograph, and two of its five swatches could not be used as
+ * they were, which is worth recording rather than quietly fixing.
  *
- * Periwinkle is first and is the default.
+ * Its mauve and its plum both measure 0.15 saturation -- nearly grey. Grey is
+ * what this interface uses for paused, so a creature wearing either would have
+ * been reporting a state it was not in. Their hues are kept (332 and 312) and
+ * given enough colour to be colours. Its cream sits at 0.89 lightness, past
+ * the point where a creature disappears into a white document; apricot covers
+ * that warm-light end of the palette instead.
+ *
+ * The coral is nudged from hue 16 to 30, and the mauve from 332 to 322, for
+ * the reason the old rose was dropped: this interface says "something failed"
+ * in red, and a warm creature is that red's neighbour. At the photograph's own
+ * hues the coral's listening tone landed 15 degrees from the failure colour,
+ * which is not a distance anybody reads at a glance. Moved, it is 29.
+ *
+ * That gap is still narrower than a blue creature enjoyed, and the honest
+ * consequence is that with a warm palette a failure is told apart by the card
+ * and the creature's shape rather than by hue alone. It is a real cost of
+ * choosing a sunset, not something worth hiding in a colour table.
+ *
+ * An earlier attempt at softening went too far the other way -- chalky pastels
+ * at 0.42-0.55 saturation washed out against a dark window and read as
+ * switched off rather than resting. These sit at 0.52-0.89, measured against
+ * the blue the creature is drawn in (#2A9BFF, saturation 1.00, lightness
+ * 0.58).
+ *
+ * Apricot is first and is the default.
  */
 export const firstRunColours = Object.freeze([
-  { id: "periwinkle", label: "Periwinkle", hex: "#7B87F5" },
-  { id: "sky", label: "Sky", hex: "#49C6F7" },
-  { id: "mint", label: "Mint", hex: "#3FD9A4" },
-  { id: "blossom", label: "Blossom", hex: "#FF8AD0" },
+  { id: "apricot", label: "Apricot", hex: "#F7BC78" },
+  { id: "coral", label: "Coral", hex: "#F4A85D" },
+  { id: "mauve", label: "Mauve", hex: "#E891C8" },
+  { id: "plum", label: "Plum", hex: "#D06CBC" },
 ] as const);
 
 export type FirstRunColourId = (typeof firstRunColours)[number]["id"];
 
-export const defaultColourId: FirstRunColourId = "periwinkle";
+export const defaultColourId: FirstRunColourId = "apricot";
 
 export type FirstRunState = {
   step: FirstRunStep;

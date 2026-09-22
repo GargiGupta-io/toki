@@ -71,9 +71,9 @@ test("permissions are last, and are not a screen in this window", () => {
 test("choosing a colour does not advance", () => {
   // The creature changes under the dots so the choice can be seen, and changed,
   // before it is taken.
-  const state = chooseColour({ ...initialFirstRun, step: "colour" }, "sky");
+  const state = chooseColour({ ...initialFirstRun, step: "colour" }, "coral");
 
-  assert.equal(state.colour, "sky");
+  assert.equal(state.colour, "coral");
   assert.equal(state.step, "colour");
 });
 
@@ -101,19 +101,19 @@ test("decisions are remembered, the position is not", () => {
   // the middle of a sentence -- and the steps it replays are three clicks.
   const storage = fakeStorage();
   writeFirstRun(
-    { step: "colour", signedIn: true, colour: "mint" },
+    { step: "colour", signedIn: true, colour: "mauve" },
     storage,
   );
 
   const restored = readFirstRun(storage);
-  assert.equal(restored.colour, "mint");
+  assert.equal(restored.colour, "mauve");
   assert.equal(restored.step, "welcome", "position is not resumed");
 });
 
 test("a finished first run does not come back", () => {
   const storage = fakeStorage();
   writeFirstRun(
-    { step: "handoff", signedIn: true, colour: "blossom" },
+    { step: "handoff", signedIn: true, colour: "plum" },
     storage,
   );
 
@@ -145,7 +145,7 @@ test("the introduction can be replayed", () => {
   // install, which means the flow most likely to be broken is the one nobody
   // ever looks at again.
   const storage = {
-    store: { "toki.firstRun": JSON.stringify({ completed: true, colour: "blossom" }) },
+    store: { "toki.firstRun": JSON.stringify({ completed: true, colour: "plum" }) },
     getItem(key) { return this.store[key] ?? null; },
     removeItem(key) { delete this.store[key]; },
   };

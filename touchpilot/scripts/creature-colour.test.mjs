@@ -54,7 +54,7 @@ test("every state turns by the same angle, so the family survives", () => {
   // deliberately different tones, and that difference is what makes a glance at
   // it informative. Overwriting them all with one hex would flatten it into a
   // blob that never changes.
-  const tint = creatureTintFor("mint");
+  const tint = creatureTintFor("coral");
   const before = { idle: "#2A9BFF", listening: "#24BEFF", thinking: "#5A6EFF" };
   const after = Object.fromEntries(
     Object.entries(before).map(([k, v]) => [k, tintColour(v, tint)]),
@@ -64,7 +64,7 @@ test("every state turns by the same angle, so the family survives", () => {
   const gapAfter = hueOf(after.thinking) - hueOf(after.idle);
 
   assert.ok(Math.abs(gapBefore - gapAfter) < 1.5, "the spread between states is kept");
-  assert.ok(Math.abs(hueOf(after.idle) - hueOf("#3FD9A4")) < 1.5, "resting becomes the chosen colour");
+  assert.ok(Math.abs(hueOf(after.idle) - hueOf("#F4A85D")) < 1.5, "resting becomes the chosen colour");
 });
 
 test("the spread between states survives being recoloured", () => {
@@ -115,7 +115,7 @@ test("failure still looks like failure, whatever was chosen", () => {
   assert.equal(isLiteralColourState("error"), true);
 
   const errorVisual = { fillColor: "#FF5470", shadowColor: "rgba(82, 10, 45, 0.52)" };
-  const applied = applyCreatureColour(errorVisual, "error", creatureTintFor("mint"));
+  const applied = applyCreatureColour(errorVisual, "error", creatureTintFor("coral"));
 
   assert.equal(applied.fillColor, "#FF5470");
   assert.equal(applied.shadowColor, errorVisual.shadowColor);
@@ -127,7 +127,7 @@ test("the shadow is turned with the body", () => {
   const applied = applyCreatureColour(
     { fillColor: "#2A9BFF", shadowColor: "rgba(2, 13, 34, 0.5)" },
     "idle",
-    creatureTintFor("blossom"),
+    creatureTintFor("plum"),
   );
 
   assert.notEqual(applied.shadowColor, "rgba(2, 13, 34, 0.5)");
@@ -137,13 +137,13 @@ test("the shadow is turned with the body", () => {
 test("a grey is left grey", () => {
   // The paused state is deliberately drained of colour. Rotating a grey would
   // invent a hue where the design had none.
-  const tint = creatureTintFor("mint");
+  const tint = creatureTintFor("coral");
   assert.equal(tintColour("#808080", tint), "#808080");
   assert.equal(tintRgba("rgba(0, 0, 0, 0.42)", tint), "rgba(0, 0, 0, 0.42)");
 });
 
 test("nonsense is passed through rather than turned into black", () => {
-  const tint = creatureTintFor("mint");
+  const tint = creatureTintFor("coral");
   assert.equal(tintColour("not a colour", tint), "not a colour");
   assert.equal(tintRgba("var(--something)", tint), "var(--something)");
 });
@@ -169,4 +169,27 @@ test("choosing a colour changes the creature, not just the card", () => {
   // "Click one to bring me to life" is a promise about the thing in the notch.
   assert.match(firstRunCard, /toki:\/\/creature-colour/u);
   assert.match(firstRunCard, /emitTo\("overlay"/u);
+});
+
+test("no creature tone is mistakable for the failure colour", () => {
+  /*
+   * The reason the original rose was dropped: this interface says "something
+   * failed" in red, and a creature wearing a neighbouring red made every card
+   * it drew read as an error. A warm palette walks back toward that red, so
+   * the distance has to be checked rather than assumed -- at the source
+   * photograph's own hues the coral's listening tone sat 15 degrees away,
+   * which nobody reads apart at a glance.
+   */
+  const errorHue = hueOf("#FF5470");
+  const distance = (hue) => Math.min(Math.abs(hue - errorHue), 360 - Math.abs(hue - errorHue));
+
+  for (const option of firstRunColours) {
+    const tint = creatureTintFor(option.id);
+    for (const [state, hex] of Object.entries({ resting: "#2A9BFF", listening: "#24BEFF" })) {
+      assert.ok(
+        distance(hueOf(tintColour(hex, tint))) >= 25,
+        `${option.id} ${state} is too close to the failure colour`,
+      );
+    }
+  }
 });
