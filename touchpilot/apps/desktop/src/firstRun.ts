@@ -34,53 +34,39 @@ export type FirstRunStep =
  * makes them point at the one they like and move on, which is the whole
  * intention of asking at the start rather than burying it in settings.
  *
- * A sunset: apricot, coral, mauve, plum.
+ * A sunset, taken from a photograph exactly as it was sampled. These are the
+ * owner's picks and they arrive unaltered, which is a deliberate reversal: an
+ * earlier version quietly rewrote half of them to satisfy rules that were
+ * taste rather than necessity, and a palette that silently becomes a different
+ * palette is worse than one that admits what it costs.
  *
- * Warm hues rather than the primaries this started with. The original set was
- * a pure blue, a pure green and a pure rose -- right for a mark meant to be
- * noticed once, wrong for a creature that is always there. The rose was worse
- * than loud: red is what this interface uses to mean something failed, so a
- * rose creature made every card it drew read as an error.
+ * What each one costs, measured against the blue the creature is drawn in
+ * (#2A9BFF, saturation 1.00, lightness 0.58):
  *
- * Taken from a photograph, and two of its five swatches could not be used as
- * they were, which is worth recording rather than quietly fixing.
+ *   Mauve  0.15 saturation. Close to the grey that means paused, so at rest
+ *          the two are told apart by shape rather than by colour.
+ *   Cream  0.89 lightness. Very pale on a white document.
+ *   Coral  Its listening tone sits 15 degrees from the red this interface uses
+ *          for "something failed" -- the narrowest gap in the set, so a
+ *          failure is read from the card rather than from hue.
+ *   Plum   0.15 saturation and 0.31 lightness. The quietest of the four, and
+ *          dim against a dark window.
  *
- * Its mauve and its plum both measure 0.15 saturation -- nearly grey. Grey is
- * what this interface uses for paused, so a creature wearing either would have
- * been reporting a state it was not in. Their hues are kept (332 and 312) and
- * given enough colour to be colours. Its cream sits at 0.89 lightness, past
- * the point where a creature disappears into a white document; apricot covers
- * that warm-light end of the palette instead.
+ * None of that is a fault to be fixed in code. It is what choosing a sunset
+ * costs, and it is visible the moment the creature is on screen.
  *
- * The coral is nudged from hue 16 to 30, and the mauve from 332 to 322, for
- * the reason the old rose was dropped: this interface says "something failed"
- * in red, and a warm creature is that red's neighbour. At the photograph's own
- * hues the coral's listening tone landed 15 degrees from the failure colour,
- * which is not a distance anybody reads at a glance. Moved, it is 29.
- *
- * That gap is still narrower than a blue creature enjoyed, and the honest
- * consequence is that with a warm palette a failure is told apart by the card
- * and the creature's shape rather than by hue alone. It is a real cost of
- * choosing a sunset, not something worth hiding in a colour table.
- *
- * An earlier attempt at softening went too far the other way -- chalky pastels
- * at 0.42-0.55 saturation washed out against a dark window and read as
- * switched off rather than resting. These sit at 0.52-0.89, measured against
- * the blue the creature is drawn in (#2A9BFF, saturation 1.00, lightness
- * 0.58).
- *
- * Apricot is first and is the default.
+ * Mauve is first and is the default.
  */
 export const firstRunColours = Object.freeze([
-  { id: "apricot", label: "Apricot", hex: "#F7BC78" },
-  { id: "coral", label: "Coral", hex: "#F4A85D" },
-  { id: "mauve", label: "Mauve", hex: "#E891C8" },
-  { id: "plum", label: "Plum", hex: "#D06CBC" },
+  { id: "mauve", label: "Mauve", hex: "#D6C7CE" },
+  { id: "cream", label: "Cream", hex: "#FAE2CB" },
+  { id: "coral", label: "Coral", hex: "#F4835B" },
+  { id: "plum", label: "Plum", hex: "#5B4356" },
 ] as const);
 
 export type FirstRunColourId = (typeof firstRunColours)[number]["id"];
 
-export const defaultColourId: FirstRunColourId = "apricot";
+export const defaultColourId: FirstRunColourId = "mauve";
 
 export type FirstRunState = {
   step: FirstRunStep;

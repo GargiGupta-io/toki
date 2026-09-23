@@ -154,10 +154,24 @@ export const identityTint: CreatureTint = Object.freeze({
   lightnessLift: 0,
 });
 
-/** Below this a colour stops reading as a colour. */
-const minimumSaturation = 0.3;
-/** Above this a pale creature disappears into a white page. */
-const maximumLightness = 0.82;
+/*
+ * The rails, widened to let a chosen palette actually arrive.
+ *
+ * These began as taste enforced in code -- a saturation floor of 0.3 and a
+ * lightness ceiling of 0.82, which quietly rewrote half of a sunset palette
+ * into something nobody picked. A creature colour is the one thing in this app
+ * that is purely the owner's call, and a bound that silently substitutes is
+ * worse than one that admits what it costs.
+ *
+ * So they are set where something actually breaks rather than where something
+ * looks unwise. Saturation stops just short of literal grey, because a
+ * creature with no hue at all cannot be told from the paused state, which is
+ * drained on purpose. Lightness stops just short of white, for the same reason
+ * in the other direction. Everything between is a judgement, and the
+ * judgement is the person's.
+ */
+const minimumSaturation = 0.1;
+const maximumLightness = 0.9;
 /**
  * The most a choice may lighten the palette.
  *
@@ -167,7 +181,7 @@ const maximumLightness = 0.82;
  * glance at the creature reads. Limiting the lift keeps every state under the
  * ceiling, so the spread between them survives being softened.
  */
-const maximumLightnessLift = 0.2;
+const maximumLightnessLift = 0.32;
 
 export function creatureTintFor(colour: FirstRunColourId): CreatureTint {
   const from = parseColour(creatureBaseHex);
