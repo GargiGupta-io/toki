@@ -89,9 +89,10 @@ const app = readFileSync(new URL("../apps/desktop/src/App.tsx", import.meta.url)
 const puck = readFileSync(new URL("../apps/desktop/src/BlobPuck.tsx", import.meta.url), "utf8");
 
 test("permissions wait until the creature has landed", () => {
-  // Asking for a permission over the top of the arrival talks across the only
-  // moment Toki has to introduce itself.
-  const effect = app.slice(app.indexOf("The creature arriving, once"));
+  // Asking for a permission over the top of the arrival talks across the one
+  // moment Toki has to introduce itself. The arrival now runs on a return as
+  // well, so this matters more than once per install.
+  const effect = app.slice(app.indexOf("The creature arriving."));
   const body = effect.slice(0, effect.indexOf("const tokiCreatureState"));
 
   assert.match(body, /next\.phase === "idle"/u);
@@ -112,6 +113,6 @@ test("the pointer does not drive the creature mid-arrival", () => {
 test("the arrival is driven by elapsed time, not by a frame counter", () => {
   // A dropped frame would otherwise lengthen the journey, and the arrival would
   // take a different amount of time on a busy machine.
-  const effect = app.slice(app.indexOf("The creature arriving, once"));
+  const effect = app.slice(app.indexOf("The creature arriving."));
   assert.match(effect.slice(0, 1500), /arrivalAt\(Date\.now\(\) - arrivalStartedAt\)/u);
 });

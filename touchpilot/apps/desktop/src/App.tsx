@@ -158,6 +158,9 @@ import {
 } from "./diagnosticsSettings";
 import { TokiSettingsWindow } from "./TokiSettingsWindow";
 import { verifyGuidanceTarget } from "./targetVerification";
+import { canTakeAnotherHop, describeHopLimit } from "./guidanceHopLimit";
+import { greetingFor, greetingPolicy } from "./creatureGreeting";
+import { lastGoal, readCreatureMemory, rememberCommand } from "./creatureMemory";
 import { describeTypedCommand, readTypedCommand } from "./textCommand";
 import { buildGuidanceLabel } from "./guidanceLabels";
 import { labellingBuild } from "./labellingBuild";
@@ -2309,6 +2312,14 @@ function OverlayWindowApp() {
   );
   const [pointerExplanation, setPointerExplanation] =
     useState<PointerExplanationState | null>(null);
+  /**
+   * The speech setting, readable from a callback.
+   *
+   * The greeting fires from the cursor stream rather than from a render, and
+   * somebody who has turned speech off must not be spoken to by the one thing
+   * that speaks without being asked.
+   */
+  const pointerExplanationSpeechMutedRef = useRef(false);
   const [pointerExplanationSpeechMuted, setPointerExplanationSpeechMuted] =
     useState(loadPointerExplanationSpeechMuted);
   const [diagnosticsSettings, setDiagnosticsSettings] =
@@ -2877,11 +2888,18 @@ function OverlayWindowApp() {
   }, []);
 
   /*
-   * The creature arriving, once, at the end of the introduction.
+   * The creature arriving.
+   *
+   * Written for the end of the introduction and now used for the other moment
+   * it was always right for: somebody coming back after being away. Same
+   * journey, same reason -- it is the one animation that says "I am here"
+   * rather than "I am doing something".
    *
    * Driven from a start time rather than advanced per frame, so a dropped frame
    * costs nothing and the arrival always takes exactly as long as it says.
    */
+  pointerExplanationSpeechMutedRef.current = pointerExplanationSpeechMuted;
+
   const [arrivalStartedAt, setArrivalStartedAt] = useState<number | null>(null);
   const [arrival, setArrival] = useState<ArrivalState>(idleArrival);
 
@@ -2941,6 +2959,49 @@ function OverlayWindowApp() {
 
     return () => window.clearInterval(timer);
   }, [overlayState, hasAcceptedGuidance, arrival.phase, gesturePointerShadow]);
+
+  /**
+   * Saying something first, once, when somebody comes back.
+   *
+   * The rule this whole thing lives under: only when Toki knows something the
+   * person does not, and never twice about the same thing. They know they are
+   * back; what they were not here for is the time passing and what they had
+   * been doing before it, so that is all it says.
+   *
+   * The arrival animation already existed and ran exactly once, during the
+   * introduction. This is the other moment it was always for.
+   */
+  const greetedAbsenceRef = useRef(false);
+
+  function greetOnReturn(awayMs: number) {
+    if (greetedAbsenceRef.current) {
+      return;
+    }
+
+    const said = greetingFor({
+      awayMs,
+      hour: new Date().getHours(),
+      lastGoal: lastGoal(readCreatureMemory()),
+      alreadyGreeted: false,
+    });
+
+    if (said == null) {
+      return;
+    }
+
+    greetedAbsenceRef.current = true;
+    setArrivalStartedAt(Date.now());
+
+    if (!pointerExplanationSpeechMutedRef.current) {
+      try {
+        window.speechSynthesis?.cancel();
+        window.speechSynthesis?.speak(new SpeechSynthesisUtterance(said));
+      } catch {
+        // No voice available. The creature still arrives, which is most of it.
+      }
+    }
+  }
+
 
   const tokiCreatureState = getTokiCreatureState({
     overlayState,
@@ -4760,6 +4821,56 @@ function OverlayWindowApp() {
 
         setSafetyDecision(nextSafetyDecision);
 
+        /*
+         * Sent back somewhere this session has already been.
+         *
+         * The other way a self-continuing chain fails to end, and unlike
+         * running out of hops it is obvious on the first repeat: an answer
+         * that points at a control already visited will be clicked, will
+         * change the same region again, and will produce the same answer.
+         *
+         * Caught here rather than at the continuation, because this is the
+         * first moment the next target is known. Refused before it is shown,
+         * so nobody follows an instruction back into a circle.
+         */
+        const revisit =
+          nextSession == null || !guidanceAllowed
+            ? { continue: true as const }
+            : canTakeAnotherHop(nextSession, providerTarget);
+
+        if (!revisit.continue) {
+          finishTraceStage("render", {
+            status: "skipped",
+            summary: describeHopLimit(revisit.reason, nextSession!.originalGoal),
+          });
+          setGuidanceSession({
+            ...nextSession!,
+            status: "blocked",
+            updatedAt: new Date().toISOString(),
+          });
+          setGuidanceResult(null);
+          setRiskTargetRevealed(false);
+          setGuidanceProviderError(
+            describeHopLimit(revisit.reason, nextSession!.originalGoal),
+          );
+          setOverlayState("idle");
+          return;
+        }
+
+        /*
+         * Kept so that tomorrow knows today happened.
+         *
+         * Written on the answer rather than on the question, so what is
+         * remembered is what Toki actually did rather than what it was asked
+         * to attempt. Nothing here leaves the machine.
+         */
+        rememberCommand({
+          goal,
+          app: metadata.activeWindow?.appName ?? null,
+          targetLabel: guidanceAllowed ? (providerTarget?.label ?? null) : null,
+          at: new Date().toISOString(),
+        });
+
         if (nextSession != null) {
           setGuidanceSession(
             recordGuidanceSessionResult({
@@ -5095,6 +5206,34 @@ function OverlayWindowApp() {
       setGuidanceProviderError(
         `Guidance session is ${guidanceSession.status}; it is not waiting for a click.`,
       );
+      return;
+    }
+
+    /*
+     * Stop before spending anything on a chain that is going nowhere.
+     *
+     * This continues by itself: the region around the target is watched, a
+     * change means the step was done, and the same question is asked again
+     * against the new screen. That is what walks somebody through a menu they
+     * had not opened -- and with routes it is also a loop, because an answer
+     * that cannot find the thing may offer another route, a route is a target,
+     * and clicking a target changes the region.
+     *
+     * Checked here rather than after the next answer, so a chain that has run
+     * out costs no screenshot, no request and no money.
+     */
+    const hop = canTakeAnotherHop(guidanceSession);
+
+    if (!hop.continue) {
+      setGuidanceSession({
+        ...guidanceSession,
+        status: "blocked",
+        updatedAt: new Date().toISOString(),
+      });
+      setGuidanceProviderError(
+        describeHopLimit(hop.reason, guidanceSession.originalGoal),
+      );
+      setOverlayState("idle");
       return;
     }
 
@@ -6004,8 +6143,24 @@ function OverlayWindowApp() {
        * thing that follows it should already be on its way, not up to half a
        * second later.
        */
-      lastCursorMoveAtRef.current = Date.now();
+      /*
+       * Coming back, not just moving.
+       *
+       * The same stream that decides whether the creature rests can tell that
+       * somebody has been gone: no cursor events arrive while a machine is
+       * locked or asleep, so the first one after a long silence is a return.
+       * No new permission, no new watcher, and it works whether they locked
+       * the screen or simply walked away.
+       */
+      const now = Date.now();
+      const away = now - lastCursorMoveAtRef.current;
+
+      lastCursorMoveAtRef.current = now;
       setBlobResting((resting) => (resting ? false : resting));
+
+      if (away >= greetingPolicy.minimumAwayMs) {
+        greetOnReturn(away);
+      }
 
       /*
        * The same cursor stream feeds the circle, when the trackpad is the one
