@@ -99,7 +99,8 @@ Required remaining work:
 6. Final living/liquid visual acceptance and performance tuning.
 7. Multi-monitor and fullscreen Spaces acceptance.
 8. Gesture manual retest/tuning.
-9. Production signing/notarization workflow.
+9. ~~Production signing/notarization workflow.~~ Resolved: the v1.1.0 disk image
+   is Developer ID signed, notarized, and stapled.
 10. Auto-update.
 11. Crash reporting/local diagnostics.
 12. Secure key storage.
@@ -130,8 +131,8 @@ Required remaining work:
 5. Some applications expose weak accessibility evidence.
 6. Broad browser accuracy depends on extension/DOM evidence or a stronger provider.
 7. Production cloud-provider work is blocked by backend, budget, credentials, and rate-limit design.
-8. The app-only bundle and strict local ad-hoc signature verification pass. DMG presentation packaging and Developer ID/notarized release signing remain open.
-9. Durable macOS grants now use the persistent `Toki Local Development` identity. Remaining work is one user-owned fresh approval after the one-time TCC reset and later production Developer ID/notarization.
+8. The app-only bundle and strict local ad-hoc signature verification pass. DMG packaging and Developer ID/notarized release signing are now done too: v1.1.0 shipped a signed, notarized, stapled disk image.
+9. Release builds are now signed by the Developer ID identity rather than `Toki Local Development`. Remaining work is one user-owned fresh approval after the one-time TCC reset.
 
 ## Cleanup Still Required
 
