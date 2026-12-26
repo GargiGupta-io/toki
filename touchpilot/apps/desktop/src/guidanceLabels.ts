@@ -8,6 +8,8 @@ import type {
   ScreenCandidate,
 } from "@toki/shared";
 
+import { clampScore, verdictForScore } from "./labelScore";
+
 /**
  * A judgement somebody made by hand about whether Toki was right.
  *
@@ -28,7 +30,15 @@ import type {
  * a liability rather than a dataset.
  */
 
-export const guidanceLabelVersion = 1 as const;
+/**
+ * Two, since the dial replaced the two buttons.
+ *
+ * A version-1 row carries only `verdict`; a version-2 row carries `score` as
+ * well and derives the verdict from it. Anything reading the file has to cope
+ * with both, because the earlier rows are real judgements and throwing them
+ * away to simplify a reader would be the expensive kind of tidy.
+ */
+export const guidanceLabelVersion = 2 as const;
 
 /**
  * Whether this build keeps labelled examples at all.
@@ -105,6 +115,14 @@ export type GuidanceLabel = {
   recordedAt: string;
   traceId: string | null;
   verdict: GuidanceVerdict;
+  /**
+   * How right it was, nought to a hundred, straight off the dial.
+   *
+   * The verdict above is derived from this at the midpoint. Both are stored:
+   * the verdict so every reader keeps working, the score so the midpoint can
+   * be moved later by re-reading the file rather than re-labelling it.
+   */
+  score: number;
   /** What was asked, in the person's own words. */
   goal: string;
   /** Where it was asked, so a failure can be attributed to an application. */
@@ -331,14 +349,15 @@ function readCorrection({
  */
 export function buildGuidanceLabel({
   snapshot,
-  verdict,
+  score,
   recordedAt,
   shouldHaveChosen = null,
   note = null,
   enabled = false,
 }: {
   snapshot: LabelSource;
-  verdict: GuidanceVerdict;
+  /** Straight off the dial. The verdict is derived from it, never passed in. */
+  score: number;
   recordedAt: string;
   shouldHaveChosen?: ShouldHaveChosen | null;
   note?: string | null;
@@ -357,6 +376,15 @@ export function buildGuidanceLabel({
   // anything. Checked here as well as at the call site, because this is the
   // function that produces the thing written to disk.
   if (!enabled) {
+    return null;
+  }
+
+  // A score that is not a number is refused rather than nudged to something
+  // reasonable. `clampScore` answers the midpoint for nonsense, which is right
+  // for a dial being dragged and wrong for a row being written: the midpoint
+  // derives to "useful", so a corrupt value would file itself as Toki having
+  // been right. A judgement nobody made is worse than a judgement missing.
+  if (typeof score !== "number" || !Number.isFinite(score)) {
     return null;
   }
 
@@ -407,7 +435,8 @@ export function buildGuidanceLabel({
     version: guidanceLabelVersion,
     recordedAt,
     traceId: request.traceId ?? null,
-    verdict,
+    verdict: verdictForScore(score),
+    score: clampScore(score),
     goal,
     context: {
       app: window?.appName ?? null,
