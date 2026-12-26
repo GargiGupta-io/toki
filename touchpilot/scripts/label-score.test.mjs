@@ -25,8 +25,8 @@ import { bandFor } from "./label-report.mjs";
  */
 
 test("the ends of the dial are reachable and distinct", () => {
-  assert.equal(scoreToAngle(labelScoreMin), -135);
-  assert.equal(scoreToAngle(labelScoreMax), 135);
+  assert.equal(scoreToAngle(labelScoreMin), -90);
+  assert.equal(scoreToAngle(labelScoreMax), 90);
   assert.notEqual(
     scoreToAngle(labelScoreMin),
     scoreToAngle(labelScoreMax),
@@ -38,9 +38,10 @@ test("the middle of the dial points straight up", () => {
   assert.equal(scoreToAngle(50), 0);
 });
 
-test("the sweep leaves a gap at the bottom", () => {
+test("the sweep leaves the whole bottom half dead", () => {
   assert.ok(dialSweepDegrees < 360);
-  assert.equal(360 - dialSweepDegrees, 90, "45 degrees of dead zone each side");
+  assert.equal(dialSweepDegrees, 180, "a gauge, not a knob");
+  assert.equal(360 - dialSweepDegrees, 180, "90 degrees of dead zone each side");
 });
 
 test("pointing straight up is the midpoint", () => {
@@ -48,16 +49,20 @@ test("pointing straight up is the midpoint", () => {
 });
 
 /**
- * The horizontals are not the quarter marks.
+ * The ends are the horizontals, which is the reason for a half circle.
  *
- * With 270 degrees of travel starting at -135, straight right is 225 degrees
- * along the sweep and straight left is 45, so they land at 83 and 17 rather
- * than 75 and 25. Written down because the quarter marks are the obvious guess
- * and they are wrong.
+ * Straight left and straight right are the two directions a hand finds without
+ * looking, so putting nought and a hundred there makes the extremes the
+ * easiest points to hit rather than the hardest.
  */
-test("the horizontals land where the sweep puts them, not at the quarters", () => {
-  assert.equal(scoreFromPointer(100, 0), 83);
-  assert.equal(scoreFromPointer(-100, 0), 17);
+test("the ends sit on the horizontals", () => {
+  assert.equal(scoreFromPointer(-100, 0), labelScoreMin);
+  assert.equal(scoreFromPointer(100, 0), labelScoreMax);
+});
+
+test("the quarters sit on the diagonals", () => {
+  assert.equal(scoreFromPointer(-70, -70), 25);
+  assert.equal(scoreFromPointer(70, -70), 75);
 });
 
 test("an angle survives a round trip back to a score", () => {
