@@ -164,6 +164,7 @@ import { lastGoal, readCreatureMemory, rememberCommand } from "./creatureMemory"
 import { describeTypedCommand, readTypedCommand } from "./textCommand";
 import { buildGuidanceLabel } from "./guidanceLabels";
 import { labellingBuild } from "./labellingBuild";
+import { usefulAtOrAbove } from "./labelScore";
 import type { ShouldHaveChosen } from "./guidanceLabels";
 import { blobIdlePolicy, isBlobResting } from "./blobIdleVisibility";
 import {
@@ -414,14 +415,18 @@ type OverlayCommand =
   /*
    * A judgement made from the notch panel rather than the debug window.
    *
-   * The panel sends the verdict and the overlay writes the row, because the
+   * The panel sends the score and the overlay writes the row, because the
    * overlay is the window that holds the request, the candidates and the
    * answer. Shipping all of that to the panel twice a second so it could write
    * its own row would be moving a great deal of data to save one event.
+   *
+   * A score rather than a verdict since the dial replaced the two buttons.
+   * The verdict is derived where the row is written, so there is one place
+   * that decides where "wrong" stops.
    */
   | {
       type: "label-guidance";
-      verdict: "useful" | "wrong";
+      score: number;
       note: string | null;
       /** What the panel was looking at. Refused if the overlay has moved on. */
       traceId: string | null;
@@ -3880,7 +3885,7 @@ function OverlayWindowApp() {
    * trusts is recording.
    */
   async function keepGuidanceLabel(
-    verdict: "useful" | "wrong",
+    score: number,
     note: string | null,
     judgedTraceId: string | null,
   ) {
@@ -3909,7 +3914,7 @@ function OverlayWindowApp() {
 
     const label = buildGuidanceLabel({
       snapshot: debugSnapshot,
-      verdict,
+      score,
       recordedAt: new Date().toISOString(),
       note,
       enabled: labellingBuild,
@@ -6698,7 +6703,7 @@ function OverlayWindowApp() {
 
       if (labellingBuild && event.payload.type === "label-guidance") {
         await keepGuidanceLabel(
-          event.payload.verdict,
+          event.payload.score,
           event.payload.note,
           event.payload.traceId,
         );
@@ -7295,6 +7300,15 @@ function SettingsWindowApp() {
    */
   const [labelNote, setLabelNote] = useState("");
   const [labelStatus, setLabelStatus] = useState<string | null>(null);
+  /**
+   * Where the dial is sitting, before anybody presses submit.
+   *
+   * Starts at the midpoint rather than at either end, so that submitting
+   * without touching the dial is visibly an undecided answer rather than a
+   * silent vote. Reset after each row for the same reason a note is: a dial
+   * left where the last judgement put it is a judgement about the wrong screen.
+   */
+  const [labelScoreDraft, setLabelScoreDraft] = useState(usefulAtOrAbove);
 
   useEffect(() => {
     if (!labellingBuild) {
@@ -7322,10 +7336,10 @@ function SettingsWindowApp() {
     return () => unlisten?.();
   }, []);
 
-  function sendVerdict(verdict: "useful" | "wrong") {
+  function sendVerdict(score: number) {
     emitTo("overlay", "toki://overlay-command", {
       type: "label-guidance",
-      verdict,
+      score,
       note: labelNote.trim().length === 0 ? null : labelNote,
       // What this window was showing when the button was pressed. The overlay
       // refuses the row if it is holding anything else by the time it arrives.
@@ -7333,8 +7347,10 @@ function SettingsWindowApp() {
     } satisfies OverlayCommand).catch(() => undefined);
 
     // Cleared on send. A note left in the box would be attached to the next
-    // answer as well, which is a sentence about the wrong screen.
+    // answer as well, which is a sentence about the wrong screen, and a dial
+    // left where it was is a score about it too.
     setLabelNote("");
+    setLabelScoreDraft(usefulAtOrAbove);
   }
 
   const [textCommandOpen, setTextCommandOpen] = useState(false);
@@ -7834,9 +7850,11 @@ function SettingsWindowApp() {
             labellingBuild
               ? {
                   note: labelNote,
+                  score: labelScoreDraft,
                   status: labelStatus,
                   onNoteChange: setLabelNote,
-                  onVerdict: sendVerdict,
+                  onScoreChange: setLabelScoreDraft,
+                  onSubmit: sendVerdict,
                 }
               : null
           }
@@ -7947,12 +7965,12 @@ function DebugWindowApp() {
 
   function keepLabel(
     source: DebugSnapshot,
-    verdict: "useful" | "wrong",
+    score: number,
     shouldHaveChosen: ShouldHaveChosen | null,
   ) {
     const label = buildGuidanceLabel({
       snapshot: source,
-      verdict,
+      score,
       recordedAt: new Date().toISOString(),
       shouldHaveChosen,
       enabled: labellingBuild,
@@ -7986,9 +8004,11 @@ function DebugWindowApp() {
    * then abandoned is still worth more than nothing.
    */
   function recordVerdict(verdict: "useful" | "wrong") {
+    // The debug window keeps its two buttons; they are the ends of the dial.
+    // The panel is where a judgement with shades in it is made.
     setGuidanceTesterVerdict(verdict);
     setMarkingSnapshot(verdict === "wrong" ? snapshot : null);
-    keepLabel(snapshot, verdict, null);
+    keepLabel(snapshot, verdict === "useful" ? 100 : 0, null);
   }
 
   /** Naming the control that should have won, or saying it was not offered. */
@@ -7999,7 +8019,9 @@ function DebugWindowApp() {
       return;
     }
 
-    keepLabel(source, "wrong", shouldHaveChosen);
+    // Only reachable after a wrong verdict in the debug window, so the score
+    // is the bottom of the dial rather than a judgement of its own.
+    keepLabel(source, 0, shouldHaveChosen);
     setMarkingSnapshot(null);
   }
   const [voiceProbe, setVoiceProbe] = useState<VoiceCapabilityProbe | null>(null);
