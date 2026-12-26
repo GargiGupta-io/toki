@@ -11,6 +11,7 @@ import {
 } from "./appUpdates";
 import { createAuthSession, listenForAuthCallback } from "./authBindings";
 import { resetFirstRun } from "./firstRun";
+import { labellingBuild } from "./labellingBuild";
 import {
   describeAuthState,
   describePlan,
@@ -550,7 +551,7 @@ export function TokiSettingsWindow() {
                       const update = await check();
                       pendingUpdateRef.current = update;
                       return update;
-                    }),
+                    }, labellingBuild),
                   );
                 }}
               >
