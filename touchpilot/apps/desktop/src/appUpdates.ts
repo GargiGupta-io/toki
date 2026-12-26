@@ -24,6 +24,7 @@ export type UpdateCheckState =
   | { status: "available"; version: string; notes: string | null }
   | { status: "downloading"; version: string }
   | { status: "ready"; version: string }
+  | { status: "pinned" }
   | { status: "failed"; message: string };
 
 export const initialUpdateCheckState: UpdateCheckState = { status: "idle" };
@@ -42,6 +43,8 @@ export function describeUpdateState(state: UpdateCheckState): string {
       return `Downloading version ${state.version}…`;
     case "ready":
       return `Version ${state.version} is installed. Restart to finish.`;
+    case "pinned":
+      return "This is a labelling build, so it does not update itself.";
     case "failed":
       // Never silently swallow this. An update mechanism that quietly stops
       // working looks identical to one that has nothing to offer, and the
@@ -50,9 +53,27 @@ export function describeUpdateState(state: UpdateCheckState): string {
   }
 }
 
+/**
+ * A labelling build refuses to update itself.
+ *
+ * Released builds compile the labelling tools out entirely, so accepting an
+ * update is not "the same app, newer" -- it is a silent swap of the only copy
+ * that can record a judgement for one that cannot. That has already happened
+ * once: the labelled examples stop dead on 23 September 2026 and the installed
+ * app was rebuilt without the flag on the 25th, which reads as somebody losing
+ * interest rather than the tooling vanishing underneath them.
+ *
+ * The flag is passed in rather than imported, because this module is loaded
+ * directly by the test runner where `import.meta.env` does not exist.
+ */
 export async function checkForUpdate(
   checkImpl: () => Promise<Update | null> = check,
+  labelling = false,
 ): Promise<UpdateCheckState> {
+  if (labelling) {
+    return { status: "pinned" };
+  }
+
   try {
     const update = await checkImpl();
 
