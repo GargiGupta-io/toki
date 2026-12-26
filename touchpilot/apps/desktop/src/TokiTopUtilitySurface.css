@@ -992,18 +992,18 @@ button.toki-row:disabled {
     before the needle or the number are looked at. `--dial-fill` is set inline
     from the same value the needle is rotated by.
 
-    `from 225deg` puts the start of the sweep at the bottom left, which is
-    where the maths starts too: 270 degrees of travel with the gap at the
-    bottom. Change one and the other has to move.
+    `from 270deg` puts the start of the sweep at the left horizontal, which is
+    where the maths starts too: 180 degrees of travel across the top half.
+    Change one and the other has to move.
   */
   background:
     conic-gradient(
-      from 225deg,
+      from 270deg,
       var(--live) 0turn,
       var(--live) var(--dial-fill, 0turn),
       var(--raise-hover) var(--dial-fill, 0turn),
-      var(--raise-hover) 0.75turn,
-      transparent 0.75turn
+      var(--raise-hover) 0.5turn,
+      transparent 0.5turn
     );
   cursor: grab;
   touch-action: none;
