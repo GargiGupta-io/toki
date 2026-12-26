@@ -66,10 +66,10 @@ const snapshot = (over = {}) => ({
   ...over,
 });
 
-const build = (over = {}, verdict = "useful") =>
+const build = (over = {}, score = 100) =>
   buildGuidanceLabel({
     snapshot: snapshot(over),
-    verdict,
+    score,
     recordedAt: "2026-09-11T10:00:00.000Z",
     enabled: true,
   });
@@ -104,7 +104,7 @@ test("a refusal is a labelled example too", () => {
       guidanceResult: null,
       guidanceProviderError: "Toki is not confident enough to point at this target yet.",
     },
-    "wrong",
+    0,
   );
 
   assert.equal(label.verdict, "wrong");
@@ -137,7 +137,7 @@ test("a request with no goal is not kept", () => {
   assert.equal(
     buildGuidanceLabel({
       snapshot: blank,
-      verdict: "useful",
+      score: 100,
       recordedAt: "2026-09-11T10:00:00.000Z",
       enabled: true,
     }),
@@ -182,7 +182,7 @@ test("a wrong row can name the control that should have won", () => {
         },
       },
     }),
-    verdict: "wrong",
+    score: 0,
     recordedAt: "2026-09-11T10:00:00.000Z",
     shouldHaveChosen: { kind: "candidate", candidateId: "ax-next-9" },
     enabled: true,
@@ -197,10 +197,10 @@ test("a wrong row can name the control that should have won", () => {
 test("not being in the list at all is the answer worth recording", () => {
   // The measurement this whole thing exists for: twenty candidates are sent
   // out of the two hundred and thirty-seven the walk now collects.
-  const label = build({}, "wrong");
+  const label = build({}, 0);
   const marked = buildGuidanceLabel({
     snapshot: snapshot(),
-    verdict: "wrong",
+    score: 0,
     recordedAt: "2026-09-11T10:00:00.000Z",
     shouldHaveChosen: { kind: "not-offered" },
     enabled: true,
@@ -217,14 +217,14 @@ test("a correction that contradicts its own row is refused", () => {
   // gold answer later and poison a comparison.
   const invented = buildGuidanceLabel({
     snapshot: snapshot(),
-    verdict: "wrong",
+    score: 0,
     recordedAt: "2026-09-11T10:00:00.000Z",
     shouldHaveChosen: { kind: "candidate", candidateId: "ax-never-sent" },
     enabled: true,
   });
   const itself = buildGuidanceLabel({
     snapshot: snapshot(),
-    verdict: "wrong",
+    score: 0,
     recordedAt: "2026-09-11T10:00:00.000Z",
     shouldHaveChosen: { kind: "candidate", candidateId: "ax-submit-3" },
     enabled: true,
@@ -263,7 +263,7 @@ test("what the budget cut is recorded apart from what was sent", () => {
         ...poolOf(3),
       ],
     }),
-    verdict: "wrong",
+    score: 0,
     recordedAt: "2026-09-11T10:00:00.000Z",
     enabled: true,
   });
@@ -279,7 +279,7 @@ test("what the budget cut is recorded apart from what was sent", () => {
 test("a control that was collected but never sent is a real answer", () => {
   const label = buildGuidanceLabel({
     snapshot: snapshot({ guidanceCandidatePool: poolOf(3) }),
-    verdict: "wrong",
+    score: 0,
     recordedAt: "2026-09-11T10:00:00.000Z",
     shouldHaveChosen: { kind: "candidate", candidateId: "ax-pool-1" },
     enabled: true,
@@ -298,7 +298,7 @@ test("the pool is capped, and never at the expense of the mark", () => {
   const far = maxRecordedPool + 40;
   const label = buildGuidanceLabel({
     snapshot: snapshot({ guidanceCandidatePool: poolOf(far) }),
-    verdict: "wrong",
+    score: 0,
     recordedAt: "2026-09-11T10:00:00.000Z",
     shouldHaveChosen: { kind: "candidate", candidateId: `ax-pool-${far - 1}` },
     enabled: true,
@@ -321,7 +321,7 @@ test("a note is kept in the person's own words", () => {
    */
   const label = buildGuidanceLabel({
     snapshot: snapshot(),
-    verdict: "wrong",
+    score: 0,
     recordedAt: "2026-09-17T18:00:00.000Z",
     note: "  it pointed at the browser tab,\n not the search box  ",
     enabled: true,
@@ -339,7 +339,7 @@ test("an empty note is absent rather than blank", () => {
   assert.equal(
     buildGuidanceLabel({
       snapshot: snapshot(),
-      verdict: "useful",
+      score: 100,
       recordedAt: "2026-09-17T18:00:00.000Z",
       note: "   ",
       enabled: true,
@@ -353,7 +353,7 @@ test("a pasted essay is trimmed rather than refused", () => {
   // cost to keeping a truncated one -- so it is cut rather than dropped.
   const label = buildGuidanceLabel({
     snapshot: snapshot(),
-    verdict: "wrong",
+    score: 0,
     recordedAt: "2026-09-17T18:00:00.000Z",
     note: "x".repeat(900),
     enabled: true,
@@ -377,7 +377,7 @@ test("a shipped build keeps nothing at all", () => {
   assert.equal(
     buildGuidanceLabel({
       snapshot: snapshot(),
-      verdict: "useful",
+      score: 100,
       recordedAt: "2026-09-11T10:00:00.000Z",
       enabled: false,
     }),
@@ -432,4 +432,36 @@ test("the panel is told which answer it is looking at", () => {
   // comparison of two nulls that always passes.
   assert.match(appSource, /guidanceTraceId: guidanceRequest\?\.traceId \?\? null/u);
   assert.match(appSource, /setGuidanceTraceId\(event\.payload\.guidanceTraceId\)/u);
+});
+
+/**
+ * A corrupt score must not file itself as a success.
+ *
+ * clampScore answers the midpoint for nonsense, which suits a dial mid-drag
+ * and is exactly wrong here: the midpoint derives to "useful", so a bad value
+ * would record Toki as having been right about something nobody judged.
+ */
+test("a score that is not a number is refused, not nudged to the middle", () => {
+  for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, "wrong", null, {}]) {
+    assert.equal(build({}, bad), null, `${String(bad)} was kept`);
+  }
+
+  // `undefined` cannot go through the helper, whose default parameter would
+  // substitute a real score, so the omission is tested where it would happen.
+  assert.equal(
+    buildGuidanceLabel({
+      snapshot: snapshot(),
+      recordedAt: "2026-09-11T10:00:00.000Z",
+      enabled: true,
+    }),
+    null,
+    "a missing score was kept",
+  );
+});
+
+test("a real score at either end is still kept", () => {
+  assert.equal(build({}, 0).verdict, "wrong");
+  assert.equal(build({}, 100).verdict, "useful");
+  assert.equal(build({}, 0).score, 0);
+  assert.equal(build({}, 100).score, 100);
 });
