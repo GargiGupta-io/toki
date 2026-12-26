@@ -16,7 +16,28 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP_NAME="Toki.app"
 VOLUME_NAME="Toki"
 BUNDLE_ID="app.toki.desktop"
-SIGNING_IDENTITY="${TOKI_MACOS_SIGNING_IDENTITY:-Toki Local Development}"
+# Resolved exactly as macos-sign-app.sh resolves it, because the two scripts
+# run back to back and disagreeing is worse than either default on its own.
+# This one used to assume local development, so a correctly Developer
+# ID-signed app was rejected here with "not signed by the expected identity"
+# naming an identity nobody had chosen -- the signing script had already
+# preferred the real certificate and said nothing about it.
+SIGNING_KEYCHAIN="${TOKI_MACOS_SIGNING_KEYCHAIN:-$HOME/Library/Keychains/login.keychain-db}"
+
+default_signing_identity() {
+  local found
+  found="$(security find-identity -v -p codesigning "$SIGNING_KEYCHAIN" 2>/dev/null \
+    | sed -n 's/.*"\(Developer ID Application:.*\)"/\1/p' \
+    | head -1)"
+
+  if [[ -n "$found" ]]; then
+    echo "$found"
+  else
+    echo "Toki Local Development"
+  fi
+}
+
+SIGNING_IDENTITY="${TOKI_MACOS_SIGNING_IDENTITY:-$(default_signing_identity)}"
 BUILT_APP="$ROOT_DIR/target/release/bundle/macos/$APP_NAME"
 DMG_DIR="$ROOT_DIR/target/release/bundle/dmg"
 
