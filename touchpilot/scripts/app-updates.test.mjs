@@ -6,6 +6,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
+  checkForUpdate,
   describeUpdateState,
   initialUpdateCheckState,
 } from "../apps/desktop/src/appUpdates.ts";
@@ -136,4 +137,38 @@ test("a failed update check is reported rather than swallowed", () => {
   });
   assert.match(message, /Could not check for updates/u);
   assert.match(message, /network unreachable/u);
+});
+
+/**
+ * A labelling build must not update itself out of existence.
+ *
+ * Released builds compile the labelling tools away, so taking an update is not
+ * a newer version of the same app -- it is a swap for one that cannot record a
+ * judgement. This already cost a labelling run once.
+ */
+test("a labelling build reports itself pinned and never asks the server", async () => {
+  let asked = false;
+  const state = await checkForUpdate(async () => {
+    asked = true;
+    return { version: "9.9.9", body: null };
+  }, true);
+
+  assert.deepEqual(state, { status: "pinned" });
+  assert.equal(asked, false, "a pinned build must not even reach the update server");
+});
+
+test("an ordinary build still checks and still offers", async () => {
+  const state = await checkForUpdate(async () => ({ version: "9.9.9", body: "notes" }), false);
+
+  assert.deepEqual(state, { status: "available", version: "9.9.9", notes: "notes" });
+});
+
+test("the flag defaults to off, so release behaviour is unchanged", async () => {
+  const state = await checkForUpdate(async () => null);
+
+  assert.deepEqual(state, { status: "current" });
+});
+
+test("being pinned explains itself rather than looking broken", () => {
+  assert.match(describeUpdateState({ status: "pinned" }), /labelling build/);
 });
