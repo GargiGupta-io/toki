@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { CSSProperties } from "react";
 import { invoke } from "@tauri-apps/api/core";
 
 import {
@@ -14,6 +15,15 @@ import type { CameraPermissionState, CameraStreamStatus } from "@toki/shared";
 
 import { firstRunColours, findColour, type FirstRunColourId } from "./firstRun";
 import { labellingBuild } from "./labellingBuild";
+import {
+  clampScore,
+  describeScore,
+  labelScoreMax,
+  labelScoreMin,
+  scoreFromPointer,
+  scoreToAngle,
+  stepScore,
+} from "./labelScore";
 
 import type { TokiTopStatusModel, TopUtilityMode } from "./topUtility";
 import "./TokiTopUtilitySurface.css";
@@ -119,10 +129,14 @@ export type UtilityUpgrade = {
  */
 export type UtilityLabelling = {
   note: string;
+  /** Where the dial is sitting, nought to a hundred. */
+  score: number;
   /** What happened to the last press. Null when nothing has been pressed. */
   status: string | null;
   onNoteChange: (value: string) => void;
-  onVerdict: (verdict: "useful" | "wrong") => void;
+  onScoreChange: (value: number) => void;
+  /** Sends the dial and the note together, as one row. */
+  onSubmit: (score: number) => void;
 };
 
 /** The things configured once and then forgotten. */
@@ -470,9 +484,21 @@ export function TokiTopUtilitySurface({
               className="toki-labelling"
               onSubmit={(event) => {
                 event.preventDefault();
-                labelling.onVerdict("wrong");
+                labelling.onSubmit(labelling.score);
               }}
             >
+              <ScoreDial
+                score={labelling.score}
+                onChange={labelling.onScoreChange}
+              />
+              {/*
+                Outside the circle, not in it. At this size a number in the
+                middle is crossed by the needle and unreadable, and the dial is
+                not big enough to hold both.
+              */}
+              <span className="toki-score-dial-readout" aria-hidden="true">
+                {clampScore(labelling.score)}%
+              </span>
               <input
                 type="text"
                 value={labelling.note}
@@ -482,11 +508,13 @@ export function TokiTopUtilitySurface({
                 autoComplete="off"
                 onChange={(event) => labelling.onNoteChange(event.target.value)}
               />
-              <button type="button" onClick={() => labelling.onVerdict("useful")}>
-                useful
-              </button>
-              <button type="button" onClick={() => labelling.onVerdict("wrong")}>
-                wrong
+              {/*
+                One button, not two. The dial already carries the judgement, so
+                a pair of them would ask the same question twice and leave the
+                row's score and its button able to disagree.
+              */}
+              <button type="submit" className="toki-labelling-submit">
+                submit
               </button>
               {labelling.status != null && <small>{labelling.status}</small>}
             </form>
@@ -709,4 +737,130 @@ function getCameraControlMessage({
   }
 
   return "Preparing local hand tracking…";
+}
+
+/**
+ * How right an answer was, as a circle with a line in it.
+ *
+ * A bar would have been the obvious control and does not fit: the panel is a
+ * notch, and a slider short enough to live in it is harder to aim than the two
+ * buttons it replaces. A dial takes the width of its own height and still
+ * reads as an amount at a glance.
+ *
+ * Three ways in, because the one that suits a quick judgement is not the one
+ * that suits a careful one: drag it, scroll it, or focus it and use the arrow
+ * keys. It is a real slider to anything assistive -- role, orientation, and
+ * the value in words rather than as a bare number.
+ *
+ * The drag listens on the window rather than the dial so the pointer can leave
+ * the circle and keep steering. On a control this small, a drag that dies the
+ * moment it crosses the edge is a drag that cannot reach the ends.
+ */
+function ScoreDial({
+  score,
+  onChange,
+}: {
+  score: number;
+  onChange: (value: number) => void;
+}) {
+  const dialRef = useRef<HTMLDivElement | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const value = clampScore(score);
+  const angle = scoreToAngle(value);
+
+  function scoreAt(clientX: number, clientY: number): number | null {
+    const box = dialRef.current?.getBoundingClientRect();
+
+    if (box == null) {
+      return null;
+    }
+
+    return scoreFromPointer(
+      clientX - (box.left + box.width / 2),
+      clientY - (box.top + box.height / 2),
+    );
+  }
+
+  useEffect(() => {
+    if (!dragging) {
+      return;
+    }
+
+    function move(event: PointerEvent) {
+      const next = scoreAt(event.clientX, event.clientY);
+
+      if (next != null) {
+        onChange(next);
+      }
+    }
+
+    function stop() {
+      setDragging(false);
+    }
+
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", stop);
+    window.addEventListener("pointercancel", stop);
+
+    return () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", stop);
+      window.removeEventListener("pointercancel", stop);
+    };
+  }, [dragging, onChange]);
+
+  return (
+    <div
+      ref={dialRef}
+      className="toki-score-dial"
+      role="slider"
+      tabIndex={0}
+      aria-label="How right this answer was"
+      aria-orientation="horizontal"
+      aria-valuemin={labelScoreMin}
+      aria-valuemax={labelScoreMax}
+      aria-valuenow={value}
+      aria-valuetext={`${value} per cent, ${describeScore(value)}`}
+      data-dragging={dragging ? "" : undefined}
+      onPointerDown={(event) => {
+        event.preventDefault();
+        setDragging(true);
+
+        const next = scoreAt(event.clientX, event.clientY);
+
+        if (next != null) {
+          onChange(next);
+        }
+      }}
+      onWheel={(event) => {
+        onChange(stepScore(value, event.deltaY > 0 ? -1 : 1));
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "ArrowRight" || event.key === "ArrowUp") {
+          event.preventDefault();
+          onChange(stepScore(value, 1));
+        } else if (event.key === "ArrowLeft" || event.key === "ArrowDown") {
+          event.preventDefault();
+          onChange(stepScore(value, -1));
+        } else if (event.key === "Home") {
+          event.preventDefault();
+          onChange(labelScoreMin);
+        } else if (event.key === "End") {
+          event.preventDefault();
+          onChange(labelScoreMax);
+        }
+      }}
+      title={`${value}% — ${describeScore(value)}`}
+      style={
+        {
+          "--dial-fill": `${(value / labelScoreMax) * 0.75}turn`,
+        } as CSSProperties
+      }
+    >
+      <span
+        className="toki-score-dial-needle"
+        style={{ transform: `rotate(${angle}deg)` }}
+      />
+    </div>
+  );
 }
