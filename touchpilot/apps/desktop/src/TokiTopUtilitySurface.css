@@ -968,3 +968,100 @@ button.toki-row:disabled {
   font-size: 10.5px;
   line-height: 1.5;
 }
+
+/*
+  The dial that replaced the useful and wrong buttons.
+
+  Square by construction: a circle this small is only readable if the needle
+  has the full radius to sweep, so the width is pinned to the height rather
+  than left to the flex row. `flex: none` keeps the note box taking the slack.
+
+  The track is drawn as a conic gradient with its gap at the bottom, which is
+  the same 270 degrees the maths sweeps through -- if one is ever changed the
+  other has to move with it, or the needle will point at the wrong part of the
+  ring.
+*/
+.toki-score-dial {
+  flex: none;
+  position: relative;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  /*
+    The filled part of the arc is the score, so the dial reads as an amount
+    before the needle or the number are looked at. `--dial-fill` is set inline
+    from the same value the needle is rotated by.
+
+    `from 225deg` puts the start of the sweep at the bottom left, which is
+    where the maths starts too: 270 degrees of travel with the gap at the
+    bottom. Change one and the other has to move.
+  */
+  background:
+    conic-gradient(
+      from 225deg,
+      var(--live) 0turn,
+      var(--live) var(--dial-fill, 0turn),
+      var(--raise-hover) var(--dial-fill, 0turn),
+      var(--raise-hover) 0.75turn,
+      transparent 0.75turn
+    );
+  cursor: grab;
+  touch-action: none;
+  outline: none;
+}
+
+.toki-score-dial::before {
+  content: "";
+  position: absolute;
+  inset: 3px;
+  border-radius: 50%;
+  background: var(--raise);
+}
+
+.toki-score-dial:focus-visible {
+  box-shadow: 0 0 0 2px var(--live);
+}
+
+.toki-score-dial[data-dragging] {
+  cursor: grabbing;
+}
+
+/*
+  Rotated about the centre of the dial rather than its own middle, so the line
+  reads as a hand on a clock. The translate puts its base at the centre first;
+  the rotate then swings it from there.
+*/
+.toki-score-dial-needle {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 1.5px;
+  height: 10px;
+  border-radius: 1px;
+  background: var(--ink);
+  transform-origin: 50% 100%;
+  translate: -50% -100%;
+  pointer-events: none;
+}
+
+/*
+  The number lives beside the dial rather than inside it. A tabular figure and
+  a fixed width so the row does not shuffle sideways as the dial is dragged
+  from 9% to 100%.
+*/
+.toki-score-dial-readout {
+  flex: none;
+  width: 28px;
+  color: var(--ink-dim);
+  font-size: 10.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  pointer-events: none;
+}
+
+/* The one button left, so it reads as the action rather than as a choice. */
+.toki-labelling-submit {
+  background: var(--live) !important;
+  color: var(--on-live, #fff) !important;
+}
