@@ -96,6 +96,22 @@ export function classifyWrong(row) {
   return sent ? "sent_not_chosen" : "cut_by_budget";
 }
 
+/**
+ * The same five bands the dial shows, kept in step with `describeScore`.
+ *
+ * Duplicated rather than imported because this script reads a file and has no
+ * business loading a module full of `import.meta.env`. If the bands move in
+ * one place they have to move in the other, which the test asserts.
+ */
+export function bandFor(score) {
+  if (score === 0) return "no use at all";
+  if (score < 25) return "mostly wrong";
+  if (score < 50) return "wrong, but close";
+  if (score < 75) return "partly right";
+  if (score < 100) return "nearly right";
+  return "exactly right";
+}
+
 export function summarise(rows) {
   const answers = latestPerAnswer(rows);
   const useful = answers.filter((row) => row.verdict === "useful");
@@ -120,10 +136,37 @@ export function summarise(rows) {
     byApp.set(app, seen);
   }
 
+  /*
+   * Only version-2 rows carry a score; the earlier ones were a button press.
+   * Reported separately rather than defaulting the old ones to a number
+   * nobody chose, which would put invented precision into the only figure
+   * here that looks precise.
+   */
+  const scored = answers.filter((row) => typeof row.score === "number");
+  const bands = new Map([
+    ["no use at all", 0],
+    ["mostly wrong", 0],
+    ["wrong, but close", 0],
+    ["partly right", 0],
+    ["nearly right", 0],
+    ["exactly right", 0],
+  ]);
+
+  for (const row of scored) {
+    bands.set(bandFor(row.score), bands.get(bandFor(row.score)) + 1);
+  }
+
   return {
     answers: answers.length,
     useful: useful.length,
     wrong: wrong.length,
+    scored: scored.length,
+    unscored: answers.length - scored.length,
+    meanScore:
+      scored.length === 0
+        ? null
+        : Math.round(scored.reduce((total, row) => total + row.score, 0) / scored.length),
+    bands: [...bands.entries()].filter(([, count]) => count > 0),
     split,
     /** Only the marked ones. An unmarked row cannot vote on the split. */
     decided: split.sent_not_chosen + split.cut_by_budget + split.never_collected,
@@ -158,6 +201,19 @@ export function render(summary) {
   lines.push(
     `  wrong  ${String(summary.wrong).padStart(4)}  ${percent(summary.wrong, summary.answers)}`,
   );
+  if (summary.scored > 0) {
+    lines.push("");
+    lines.push(`How right, on the dial (${summary.scored} of ${summary.answers} scored, mean ${summary.meanScore})`);
+
+    for (const [band, count] of summary.bands) {
+      lines.push(`  ${band.padEnd(18)} ${String(count).padStart(4)}  ${percent(count, summary.scored)}`);
+    }
+
+    if (summary.unscored > 0) {
+      lines.push(`  ${String(summary.unscored).padStart(22)} judged before the dial existed, so unscored`);
+    }
+  }
+
   lines.push("");
 
   if (summary.wrong === 0) {
