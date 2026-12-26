@@ -39,13 +39,20 @@ export const usefulAtOrAbove = 50;
 /**
  * Degrees of travel, and where the travel starts.
  *
- * Two hundred and seventy of a possible three hundred and sixty, with the gap
- * at the bottom. A full circle has no end, so the lowest and highest values
- * would sit on the same spot and a small drag past either one would jump to
- * the other. The gap is what makes nought and a hundred reachable and distinct.
+ * Half a circle, so the dial is a gauge: nought at the left, a hundred at the
+ * right, and the midpoint straight up. The whole bottom half is dead space,
+ * which is the point -- a full circle has no end, so the lowest and highest
+ * values would sit on the same spot and a small drag past either one would
+ * jump to the other.
+ *
+ * Half rather than three quarters because the ends then land on the
+ * horizontals, which are the two directions a hand can find without looking.
+ * The cost is resolution: the same drag now covers more score per degree, so
+ * the dial is coarser to aim. For a judgement made in bands that is the right
+ * trade, and the arrow keys are there when a number matters.
  */
-export const dialSweepDegrees = 270;
-const dialStartDegrees = -135;
+export const dialSweepDegrees = 180;
+const dialStartDegrees = -90;
 
 export function clampScore(value: number): number {
   if (!Number.isFinite(value)) {
