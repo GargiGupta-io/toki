@@ -175,11 +175,16 @@ Deployment is in [`DEPLOYMENT_RUNBOOK.md`](DEPLOYMENT_RUNBOOK.md).
 ## Honest state
 
 Working and deployed: hand tracking, the overlay, sign-in, payments end to end,
-the service on a free host.
+the service on a free host, and live guidance through that service.
 
-Not done: guidance runs on fixtures until there are model credits, and it says
-so. Notarization waits on a certificate. One known bug — an ordinary pinch
-reaches the pressing state but fires no event.
+Signed with a Developer ID and notarized by Apple. The released disk image
+carries a stapled notarization ticket, so macOS opens it without a warning.
+A locally built bundle is signed but not notarized, which is expected:
+notarization happens when a release is cut, not on every build.
+
+Not done: one known bug, where an ordinary pinch reaches the pressing state but
+fires no event. It stays listed because the hold-and-release checks are a manual
+pass that has not been run, not because a fix was tried and failed.
 
 ---
 
