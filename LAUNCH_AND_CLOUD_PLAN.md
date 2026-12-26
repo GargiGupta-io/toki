@@ -489,8 +489,8 @@ What the page deliberately does not do:
   guidance runs live through the hosted service, and the release is notarized.
   The page still carries the fixtures sentence and needs it removed.
 
-Open: the Download button points at `releases/latest`, which needs a published
-release to resolve.
+Settled: the Download button points at `releases/latest`, which resolves now
+that v1.0.0 and v1.1.0 are published.
 
 ---
 
