@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  bandFor,
   classifyWrong,
   latestPerAnswer,
   readLabels,
@@ -122,4 +123,51 @@ test("a corrupt line does not take the report down with it", () => {
   );
 
   assert.equal(rows.length, 2);
+});
+
+/**
+ * Rows judged before the dial existed are still real judgements.
+ *
+ * Version 1 carried a button press and no number. Defaulting those to a score
+ * would invent precision in the only figure here that looks precise, so they
+ * are counted apart and said out loud.
+ */
+test("old rows without a score are reported apart, not given one", () => {
+  const summary = summarise([
+    row({ traceId: "a", verdict: "wrong" }),
+    row({ traceId: "b", verdict: "useful", score: 80 }),
+    row({ traceId: "c", verdict: "wrong", score: 20 }),
+  ]);
+
+  assert.equal(summary.answers, 3);
+  assert.equal(summary.scored, 2, "only the version-2 rows are scored");
+  assert.equal(summary.unscored, 1);
+  assert.equal(summary.meanScore, 50, "the unscored row does not drag the mean");
+});
+
+test("a file with no scores at all reports no scale rather than zeroes", () => {
+  const summary = summarise([row({ traceId: "a", verdict: "wrong" })]);
+
+  assert.equal(summary.scored, 0);
+  assert.equal(summary.meanScore, null);
+  assert.deepEqual(summary.bands, []);
+  assert.doesNotMatch(render(summary), /on the dial/);
+});
+
+/**
+ * The bands are duplicated from describeScore because this script must not
+ * import a module full of import.meta.env. Duplication is only safe while the
+ * two agree, so the boundaries are pinned here.
+ */
+test("the bands match the dial's own wording at every boundary", () => {
+  assert.equal(bandFor(0), "no use at all");
+  assert.equal(bandFor(1), "mostly wrong");
+  assert.equal(bandFor(24), "mostly wrong");
+  assert.equal(bandFor(25), "wrong, but close");
+  assert.equal(bandFor(49), "wrong, but close");
+  assert.equal(bandFor(50), "partly right");
+  assert.equal(bandFor(74), "partly right");
+  assert.equal(bandFor(75), "nearly right");
+  assert.equal(bandFor(99), "nearly right");
+  assert.equal(bandFor(100), "exactly right");
 });
