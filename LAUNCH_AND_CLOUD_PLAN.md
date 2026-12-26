@@ -36,8 +36,8 @@ Committed on `launch-readiness-fixes`, 325 tests passing.
 | Auto-updater | Signature chain verified (key IDs match); publishing creates a **draft** release by default |
 | Backend skeleton | Runs in fixture mode with no credentials; licence checking and rate limiting are real logic against stubbed stores |
 
-**Signing and notarization need no code changes** — they wait only on the
-Developer ID `.p12`, which exists on another Mac.
+**Signing and notarization are done.** The Developer ID certificate is in the
+Keychain, and v1.1.0 shipped a signed, notarized, stapled disk image.
 
 ---
 
@@ -484,8 +484,10 @@ What the page deliberately does not do:
   removed the Control-click → Open bypass in macOS 15, so any restored
   instructions must lead with System Settings → Privacy & Security → **Open
   Anyway**.
-- **It claims nothing the README does not.** Guidance running on fixtures, the
-  pending notarization, and the pinch bug are all on the page.
+- **It claims nothing the README does not.** The pinch bug is on the page. The
+  fixtures and pending-notarization caveats have been overtaken by events:
+  guidance runs live through the hosted service, and the release is notarized.
+  The page still carries the fixtures sentence and needs it removed.
 
 Open: the Download button points at `releases/latest`, which needs a published
 release to resolve.
