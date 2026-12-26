@@ -84,7 +84,7 @@
     "desktop:release:mac": "npm --workspace @toki/desktop run tauri -- build --bundles app && npm run desktop:sign:mac",
     "desktop:sign:mac": "bash scripts/macos-sign-app.sh",
     "desktop:install:mac": "bash scripts/macos-sign-app.sh --install",
-    "desktop:labelling:mac": "VITE_TOKI_LABELLING=1 npm --workspace @toki/desktop run tauri -- build --bundles app && bash scripts/macos-sign-app.sh --install",
+    "desktop:labelling:mac": "bash scripts/macos-labelling-build.sh",
     "desktop:package:mac": "bash scripts/macos-package-dmg.sh",
     "desktop:notarize:mac": "bash scripts/macos-notarize-dmg.sh",
     "desktop:publish:mac": "bash scripts/macos-publish-update.sh",
