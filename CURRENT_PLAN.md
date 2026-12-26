@@ -230,7 +230,10 @@ Evidence: `touchpilot/docs/phase-15-evals.md` records deterministic eval closure
 1. Production-readiness plan — `COMPLETED`.
 2. Release-build inventory — `COMPLETED`.
 3. App identity/metadata — `COMPLETED`.
-4. Signing/notarization workflow — `PENDING`.
+4. Signing/notarization workflow — `COMPLETED`. The v1.1.0 disk image is
+   Developer ID signed, notarized, and has Apple's ticket stapled; `spctl -a -t
+   install` reports `source=Notarized Developer ID`. A locally built bundle stays
+   unnotarized by design, because notarization runs when a release is cut.
 5. Auto-update — `PENDING`.
 6. Crash reporting/local diagnostics — `PENDING`.
 7. Secure key storage — `PENDING`.
