@@ -40,17 +40,24 @@ export type FirstRunStep =
  * taste rather than necessity, and a palette that silently becomes a different
  * palette is worse than one that admits what it costs.
  *
+ * Mauve and Plum were sampled at 0.15 saturation and read as grey rather than
+ * as colours -- the owner called them dull twice. Both were raised to 0.75 to
+ * sit in the same band as Cream and Coral, keeping their sampled hues of 332
+ * and 312 exactly. The hues are still the photograph's; only the intensity is
+ * not. That is the one alteration this palette admits to.
+ *
  * What each one costs, measured against the blue the creature is drawn in
  * (#2A9BFF, saturation 1.00, lightness 0.58):
  *
- *   Mauve  0.15 saturation. Close to the grey that means paused, so at rest
- *          the two are told apart by shape rather than by colour.
- *   Cream  0.89 lightness. Very pale on a white document.
+ *   Mauve  0.81 lightness. Contrast 1.84 against a white document, so on a
+ *          pale background it is found by movement before colour.
+ *   Cream  0.89 lightness. Contrast 1.25 against white -- the palest of the
+ *          four, and the one most nearly invisible on a white page.
  *   Coral  Its listening tone sits 15 degrees from the red this interface uses
  *          for "something failed" -- the narrowest gap in the set, so a
  *          failure is read from the card rather than from hue.
- *   Plum   0.15 saturation and 0.31 lightness. The quietest of the four, and
- *          dim against a dark window.
+ *   Plum   0.31 lightness. Contrast 1.96 against a dark window, the mirror of
+ *          Cream's problem: it is the one that disappears in dark mode.
  *
  * None of that is a fault to be fixed in code. It is what choosing a sunset
  * costs, and it is visible the moment the creature is on screen.
@@ -58,10 +65,10 @@ export type FirstRunStep =
  * Mauve is first and is the default.
  */
 export const firstRunColours = Object.freeze([
-  { id: "mauve", label: "Mauve", hex: "#D6C7CE" },
+  { id: "mauve", label: "Mauve", hex: "#F3AACC" },
   { id: "cream", label: "Cream", hex: "#FAE2CB" },
   { id: "coral", label: "Coral", hex: "#F4835B" },
-  { id: "plum", label: "Plum", hex: "#5B4356" },
+  { id: "plum", label: "Plum", hex: "#8A1472" },
 ] as const);
 
 export type FirstRunColourId = (typeof firstRunColours)[number]["id"];
