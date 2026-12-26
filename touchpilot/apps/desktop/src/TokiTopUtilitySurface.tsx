@@ -853,7 +853,7 @@ function ScoreDial({
       title={`${value}% — ${describeScore(value)}`}
       style={
         {
-          "--dial-fill": `${(value / labelScoreMax) * 0.75}turn`,
+          "--dial-fill": `${(value / labelScoreMax) * 0.5}turn`,
         } as CSSProperties
       }
     >
