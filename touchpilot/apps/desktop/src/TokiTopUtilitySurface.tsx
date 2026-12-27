@@ -145,6 +145,15 @@ export type UtilityLabelling = {
    * most important thing a row can record.
    */
   choices: LabelChoice[] | null;
+  /**
+   * Whether there is an answer on screen to judge at all.
+   *
+   * Separate from the choices because "no answer yet" and "no reply yet" look
+   * identical from here and are not the same thing. Without it the panel said
+   * it was fetching a list for an answer that did not exist, which is the
+   * reading somebody gets the first time they drag the dial out of curiosity.
+   */
+  hasAnswer: boolean;
   /** What has been typed to narrow a list of a couple of hundred. */
   choiceQuery: string;
   /** Which control has been picked, or that it was in neither list. */
@@ -933,7 +942,9 @@ function CorrectionPicker({ labelling }: { labelling: UtilityLabelling }) {
     <div className="toki-labelling-pick">
       <p>Which one should it have pointed at?</p>
 
-      {choices == null ? (
+      {!labelling.hasAnswer ? (
+        <small>No answer on screen to judge yet.</small>
+      ) : choices == null ? (
         <small>Fetching what it had to choose from…</small>
       ) : choices.length === 0 ? (
         /*
