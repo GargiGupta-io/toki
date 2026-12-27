@@ -977,7 +977,7 @@ button.toki-row:disabled {
   than left to the flex row. `flex: none` keeps the note box taking the slack.
 
   The track is drawn as a conic gradient with its gap at the bottom, which is
-  the same 270 degrees the maths sweeps through -- if one is ever changed the
+  the same 180 degrees the maths sweeps through -- if one is ever changed the
   other has to move with it, or the needle will point at the wrong part of the
   ring.
 */
@@ -1064,4 +1064,104 @@ button.toki-row:disabled {
 .toki-labelling-submit {
   background: var(--live) !important;
   color: var(--on-live, #fff) !important;
+}
+
+/*
+  Naming the control that should have won.
+
+  A whole block rather than another control on the row, because it is a second
+  question and it only exists while the dial says the answer was wrong. Full
+  width under everything else, so the row above keeps its shape whether this
+  is there or not and nothing jumps sideways when the dial crosses the middle.
+*/
+.toki-labelling-pick {
+  flex: 1 0 100%;
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--step) * 0.4);
+  padding: calc(var(--step) * 0.5) calc(var(--step) * 0.9) 0;
+  border-top: 1px solid var(--hairline, rgb(255 255 255 / 0.08));
+  margin-top: calc(var(--step) * 0.4);
+}
+
+.toki-labelling-pick p {
+  margin: 0;
+  color: var(--ink-faint);
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+/* Overrides the row's `flex: 1 1 120px`, which in a column is a tall box. */
+.toki-labelling-pick .toki-labelling-filter {
+  flex: none;
+  width: 100%;
+}
+
+/*
+  Scrolls rather than grows.
+
+  The pool reaches a couple of hundred controls, and a panel that tall would
+  cover the screen it is asking about. Roughly six rows: enough that the list
+  reads as a list, short enough that the window stays a notch.
+*/
+.toki-labelling-choices {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 132px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.toki-labelling-choices button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  width: 100%;
+  padding: calc(var(--step) * 0.35) calc(var(--step) * 0.7);
+  border-radius: calc(var(--step) * 0.6);
+  text-align: left;
+  font-weight: 500;
+}
+
+.toki-labelling-choices strong {
+  font-size: 11px;
+  font-weight: 600;
+  /* One line. A control's accessibility name can be a whole sentence. */
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.toki-labelling-choices span {
+  color: var(--ink-faint);
+  font-size: 9.5px;
+  letter-spacing: 0.02em;
+}
+
+/*
+  What has been picked, in the colour the submit button uses.
+
+  Pressed state rather than a checkmark, because the whole block is a radio
+  group in everything but markup: picking a second control replaces the first.
+*/
+.toki-labelling-pick button[aria-pressed="true"],
+.toki-labelling-pick button[aria-pressed="true"]:hover {
+  background: var(--live);
+  color: var(--on-live, #fff);
+}
+
+.toki-labelling-pick button[aria-pressed="true"] span {
+  color: inherit;
+  opacity: 0.75;
+}
+
+/* Separated from the list it is not part of, since it is a different claim. */
+.toki-labelling-neither {
+  align-self: flex-start;
+  margin-bottom: calc(var(--step) * 0.5);
 }
