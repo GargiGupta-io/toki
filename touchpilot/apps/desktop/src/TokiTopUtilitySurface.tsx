@@ -14,7 +14,10 @@ import {
 import type { CameraPermissionState, CameraStreamStatus } from "@toki/shared";
 
 import { firstRunColours, findColour, type FirstRunColourId } from "./firstRun";
+import type { ShouldHaveChosen } from "./guidanceLabels";
 import { labellingBuild } from "./labellingBuild";
+import { correctionIsAnswerable, filterLabelChoices } from "./labelChoices";
+import type { LabelChoice } from "./labelChoices";
 import {
   clampScore,
   describeScore,
@@ -133,9 +136,24 @@ export type UtilityLabelling = {
   score: number;
   /** What happened to the last press. Null when nothing has been pressed. */
   status: string | null;
+  /**
+   * The controls that could have been the answer. Null until they arrive.
+   *
+   * Null and empty mean different things and are shown differently: the first
+   * is the overlay not having replied yet, the second is a screen where the
+   * probe collected nothing at all -- which is not a gap in the panel but the
+   * most important thing a row can record.
+   */
+  choices: LabelChoice[] | null;
+  /** What has been typed to narrow a list of a couple of hundred. */
+  choiceQuery: string;
+  /** Which control has been picked, or that it was in neither list. */
+  correction: ShouldHaveChosen | null;
   onNoteChange: (value: string) => void;
   onScoreChange: (value: number) => void;
-  /** Sends the dial and the note together, as one row. */
+  onChoiceQueryChange: (value: string) => void;
+  onCorrectionChange: (value: ShouldHaveChosen | null) => void;
+  /** Sends the dial, the note and the correction together, as one row. */
   onSubmit: (score: number) => void;
 };
 
@@ -284,6 +302,12 @@ export function TokiTopUtilitySurface({
     colourOpen,
     labelling != null,
     labelling?.status,
+    // The picker appears and disappears with the dial crossing the midpoint,
+    // and the list's length changes as it is filtered. Both change the panel's
+    // height, so both have to be here or the notch clips what it is showing.
+    labelling == null ? false : correctionIsAnswerable(labelling.score),
+    labelling?.choices?.length ?? -1,
+    labelling?.choiceQuery,
   );
 
   const visibleStatus =
@@ -517,6 +541,9 @@ export function TokiTopUtilitySurface({
                 submit
               </button>
               {labelling.status != null && <small>{labelling.status}</small>}
+              {correctionIsAnswerable(labelling.score) && (
+                <CorrectionPicker labelling={labelling} />
+              )}
             </form>
           )}
 
@@ -861,6 +888,130 @@ function ScoreDial({
         className="toki-score-dial-needle"
         style={{ transform: `rotate(${angle}deg)` }}
       />
+    </div>
+  );
+}
+
+/**
+ * Naming the control that should have won, from the panel.
+ *
+ * This is the half of a judgement that only ever existed in the debug window.
+ * The panel could say how wrong an answer was and write a sentence about it,
+ * and could not say which control was right -- so every row made here came out
+ * with no correction on it, which read as nobody bothering and was actually
+ * the surface being unable to record one. Four rows went that way.
+ *
+ * Shown only while the dial says the answer was wrong, because above the
+ * midpoint the row already records what Toki chose as broadly right and a
+ * correction naming something else contradicts it.
+ *
+ * It is a picker and not a second submit. Whatever is chosen here rides out
+ * with the score and the note on the one press, which is what keeps the row
+ * singular: a correction arriving afterwards would have to be a superseding
+ * row, and a superseding row has to carry a score, and the only score it could
+ * honestly carry is the bottom of the dial.
+ */
+function CorrectionPicker({ labelling }: { labelling: UtilityLabelling }) {
+  const { choices, choiceQuery, correction } = labelling;
+  const matching =
+    choices == null ? [] : filterLabelChoices(choices, choiceQuery);
+  const notOffered = correction?.kind === "not-offered";
+
+  function pick(next: ShouldHaveChosen) {
+    // Pressing the chosen one again un-chooses it. Without that, a misclick in
+    // a list of two hundred is unfixable without abandoning the whole row.
+    const same =
+      next.kind === "not-offered"
+        ? notOffered
+        : correction?.kind === "candidate" &&
+          correction.candidateId === next.candidateId;
+
+    labelling.onCorrectionChange(same ? null : next);
+  }
+
+  return (
+    <div className="toki-labelling-pick">
+      <p>Which one should it have pointed at?</p>
+
+      {choices == null ? (
+        <small>Fetching what it had to choose from…</small>
+      ) : choices.length === 0 ? (
+        /*
+          Not a gap in the panel. A screen where the walk and the text pass
+          between them collected nothing is the strongest row this file can
+          hold, because no model can pick a control that was never found.
+        */
+        <small>
+          It collected nothing on this screen, so there is nothing to pick.
+        </small>
+      ) : (
+        <>
+          {/*
+            A filter rather than a scroll, because the pool runs past two
+            hundred on a rich page and scrolling that in a notch is how
+            somebody ends up pressing "neither" about a control that was
+            found -- the one answer that cannot be checked afterwards.
+          */}
+          <input
+            type="text"
+            className="toki-labelling-filter"
+            value={choiceQuery}
+            placeholder={`Filter ${choices.length} controls`}
+            aria-label="Filter the controls"
+            spellCheck={false}
+            autoComplete="off"
+            onChange={(event) =>
+              labelling.onChoiceQueryChange(event.target.value)
+            }
+          />
+          {matching.length === 0 ? (
+            <small>Nothing matches that.</small>
+          ) : (
+            <ul className="toki-labelling-choices">
+              {matching.map((choice) => (
+                <li key={choice.id}>
+                  <button
+                    type="button"
+                    aria-pressed={
+                      correction?.kind === "candidate" &&
+                      correction.candidateId === choice.id
+                    }
+                    onClick={() =>
+                      pick({ kind: "candidate", candidateId: choice.id })
+                    }
+                  >
+                    <strong>{choice.label || "(no name)"}</strong>
+                    {/*
+                      Whether the model was given it. The difference between a
+                      model that chose badly and a budget that threw the answer
+                      away before the model saw it, which need opposite fixes.
+                    */}
+                    <span>
+                      {choice.sent ? "was sent" : "found, not sent"} ·{" "}
+                      {choice.role}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}
+
+      {/*
+        Outside the list and always available, including when the list is
+        empty. It is a different claim from "none of these": it says the
+        control was never collected, which blames the probe rather than the
+        ranking, and it is the more important of the two failures.
+      */}
+      <button
+        type="button"
+        className="toki-labelling-neither"
+        aria-pressed={notOffered}
+        onClick={() => pick({ kind: "not-offered" })}
+      >
+        it was in neither list
+      </button>
     </div>
   );
 }
