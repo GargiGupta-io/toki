@@ -435,6 +435,83 @@ test("the panel is told which answer it is looking at", () => {
 });
 
 /**
+ * The correction has to reach the row the panel writes.
+ *
+ * Naming the right control was only ever possible in the debug window: the
+ * panel's path never passed `shouldHaveChosen` at all, so a judgement made
+ * there could not carry one, and every row made from the panel came out
+ * uncorrected. That looked like nobody bothering and was the surface being
+ * unable to record it, which is the kind of gap a count of corrected rows
+ * will never reveal on its own.
+ *
+ * Pinned against the source for the same reason the trace check above is:
+ * the wiring runs between two windows and no module can be handed it.
+ */
+test("a correction made in the panel reaches the row", () => {
+  // The panel sends it with the score, in the same command.
+  assert.match(
+    appSource,
+    /type: "label-guidance",[\s\S]{0,600}shouldHaveChosen: correctionIsAnswerable\(score\)/u,
+  );
+
+  // The overlay hands it to the builder rather than dropping it on arrival.
+  const start = appSource.indexOf("async function keepGuidanceLabel(");
+  // Bounded by the write itself, which is the last thing the function does.
+  // An unbounded slice would pass on the string turning up anywhere later.
+  const keep = appSource.slice(
+    start,
+    appSource.indexOf("append_guidance_label", start),
+  );
+  assert.ok(keep.length > 0 && keep.length < 4000, `slice was ${keep.length}`);
+  assert.match(keep, /shouldHaveChosen: ShouldHaveChosen \| null/u);
+  assert.match(keep, /\n\s+shouldHaveChosen,\n/u);
+});
+
+/**
+ * One row, not two.
+ *
+ * The debug window writes a second row for a correction because its verdict is
+ * already committed before the list opens, and that row has to carry a score:
+ * the bottom of the dial, since no other number is honest for it. Doing the
+ * same from the panel would overwrite whatever the dial actually said with a
+ * nought, which is precisely what the dial was added to stop.
+ */
+test("the panel's correction does not arrive as a second row", () => {
+  const send = appSource.slice(
+    appSource.indexOf("function sendVerdict(score: number) {"),
+    appSource.indexOf(
+      "setLabelChoiceQuery(\"\");",
+      appSource.indexOf("function sendVerdict(score: number) {"),
+    ),
+  );
+
+  // One command out, carrying both halves of the judgement.
+  assert.equal(
+    (send.match(/emitTo\(/gu) ?? []).length,
+    1,
+    "a second emit would be a second row",
+  );
+  assert.match(send, /shouldHaveChosen:/u);
+  assert.match(send, /score,/u);
+});
+
+/**
+ * A correction that was thrown away has to be said out loud.
+ *
+ * The builder drops one that contradicts its own row -- a control in neither
+ * list, or the very one Toki already chose. The row is still written, so the
+ * panel would otherwise answer "kept" while discarding the half of the
+ * judgement that took longest to make.
+ */
+test("a dropped correction is reported, not swallowed", () => {
+  assert.match(appSource, /Kept, but without the correction/u);
+  assert.match(
+    appSource,
+    /shouldHaveChosen != null && label\.shouldHaveChosen == null/u,
+  );
+});
+
+/**
  * A corrupt score must not file itself as a success.
  *
  * clampScore answers the midpoint for nonsense, which suits a dial mid-drag
