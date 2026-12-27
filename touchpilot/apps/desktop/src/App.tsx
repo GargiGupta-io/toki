@@ -8018,6 +8018,7 @@ function SettingsWindowApp() {
                     labelChoices.traceId === guidanceTraceId
                       ? labelChoices.choices
                       : null,
+                  hasAnswer: guidanceTraceId != null,
                   choiceQuery: labelChoiceQuery,
                   correction: labelCorrection,
                   onChoiceQueryChange: setLabelChoiceQuery,
