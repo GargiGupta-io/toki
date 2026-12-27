@@ -165,6 +165,8 @@ import { describeTypedCommand, readTypedCommand } from "./textCommand";
 import { buildGuidanceLabel } from "./guidanceLabels";
 import { labellingBuild } from "./labellingBuild";
 import { usefulAtOrAbove } from "./labelScore";
+import { correctionIsAnswerable, labelChoicesFor } from "./labelChoices";
+import type { LabelChoice } from "./labelChoices";
 import type { ShouldHaveChosen } from "./guidanceLabels";
 import { blobIdlePolicy, isBlobResting } from "./blobIdleVisibility";
 import {
@@ -428,9 +430,34 @@ type OverlayCommand =
       type: "label-guidance";
       score: number;
       note: string | null;
+      /**
+       * Which control should have won, when the dial says the answer was wrong.
+       *
+       * Sent with the score rather than after it, so one submit writes one
+       * row. The debug window writes two -- its first press is committed
+       * before the list opens, so naming a control has to arrive as a
+       * superseding row scored at the bottom of the dial. Doing that here
+       * would overwrite whatever the dial actually said with a nought, which
+       * is the one thing the dial was added to stop.
+       */
+      shouldHaveChosen: ShouldHaveChosen | null;
       /** What the panel was looking at. Refused if the overlay has moved on. */
       traceId: string | null;
     }
+  /*
+   * The panel asking for the list of controls to point at.
+   *
+   * Asked for rather than published, because the pool runs to a couple of
+   * hundred controls on a rich page and the panel is fed on a loop. Pushing
+   * that into another window several times a second, so it can be there in
+   * case somebody judges an answer wrong, is a great deal of traffic for a
+   * list that is wanted on a minority of answers and read by one person.
+   *
+   * Carries no trace of its own. The reply names the trace the overlay was
+   * actually holding, which is the only one that can be checked against -- a
+   * trace quoted in the question would just be echoed back.
+   */
+  | { type: "request-label-choices" }
   // Command with Right Option. Its own chord, so that circling and speaking
   // cannot be started by the same key and then have to be told apart.
   | { type: "start-circle-select" }
@@ -3888,6 +3915,7 @@ function OverlayWindowApp() {
     score: number,
     note: string | null,
     judgedTraceId: string | null,
+    shouldHaveChosen: ShouldHaveChosen | null,
   ) {
     /*
      * The judgement has to be about the answer that was on screen.
@@ -3917,6 +3945,7 @@ function OverlayWindowApp() {
       score,
       recordedAt: new Date().toISOString(),
       note,
+      shouldHaveChosen,
       enabled: labellingBuild,
     });
 
@@ -3928,9 +3957,31 @@ function OverlayWindowApp() {
       return;
     }
 
+    /*
+     * The correction was named and then thrown away.
+     *
+     * `buildGuidanceLabel` drops a correction that contradicts its own row --
+     * a control in neither list, or the very one Toki already chose. The row
+     * is still worth keeping, so it is written either way, but somebody who
+     * has just pointed at a control has to be told it did not stick. A panel
+     * that says "kept" while quietly discarding the half of the judgement
+     * that took longest to make would teach somebody to trust it.
+     *
+     * Said in the same message as the count rather than a second one, because
+     * the panel shows the last thing it heard: two events would mean the
+     * warning flashed and the reassurance stayed.
+     */
+    const dropped =
+      shouldHaveChosen != null && label.shouldHaveChosen == null
+        ? "Kept, but without the correction: that control cannot be the answer to this one."
+        : null;
+
     try {
       const count = await invoke<number>("append_guidance_label", { label });
-      await emitTo("settings", "toki://label-kept", { count, error: null });
+      await emitTo("settings", "toki://label-kept", {
+        count,
+        error: dropped,
+      });
     } catch (error) {
       await emitTo("settings", "toki://label-kept", {
         count: null,
@@ -6706,7 +6757,25 @@ function OverlayWindowApp() {
           event.payload.score,
           event.payload.note,
           event.payload.traceId,
+          event.payload.shouldHaveChosen,
         );
+        return;
+      }
+
+      if (labellingBuild && event.payload.type === "request-label-choices") {
+        /*
+         * Answered with the trace it was asked about, not just the list.
+         *
+         * The panel and the overlay are not in lockstep, so a reply can arrive
+         * after a new command has already moved the overlay on. Carrying the
+         * trace lets the panel throw away a list that is about a different
+         * answer, instead of showing controls from the previous screen as the
+         * choices for this one.
+         */
+        await emitTo("settings", "toki://label-choices", {
+          traceId: guidanceRequest?.traceId ?? null,
+          choices: labelChoicesFor(debugSnapshot),
+        }).catch(() => undefined);
         return;
       }
     })
@@ -7309,13 +7378,30 @@ function SettingsWindowApp() {
    * left where the last judgement put it is a judgement about the wrong screen.
    */
   const [labelScoreDraft, setLabelScoreDraft] = useState(usefulAtOrAbove);
+  /**
+   * The controls to point at, and which answer they belong to.
+   *
+   * Held with their trace rather than on their own. The overlay replies a tick
+   * or two after being asked, and by then a gesture or a workflow step can
+   * have moved it on -- so a list that does not name the answer currently on
+   * screen is discarded rather than shown as the choices for it.
+   */
+  const [labelChoices, setLabelChoices] = useState<{
+    traceId: string | null;
+    choices: LabelChoice[];
+  } | null>(null);
+  const [labelChoiceQuery, setLabelChoiceQuery] = useState("");
+  /** The control somebody picked, before submit sends it with the score. */
+  const [labelCorrection, setLabelCorrection] =
+    useState<ShouldHaveChosen | null>(null);
 
   useEffect(() => {
     if (!labellingBuild) {
       return;
     }
 
-    let unlisten: (() => void) | undefined;
+    let unlistenKept: (() => void) | undefined;
+    let unlistenChoices: (() => void) | undefined;
 
     void listen<{ count: number | null; error: string | null }>(
       "toki://label-kept",
@@ -7329,12 +7415,70 @@ function SettingsWindowApp() {
       },
     )
       .then((stop) => {
-        unlisten = stop;
+        unlistenKept = stop;
       })
       .catch(() => undefined);
 
-    return () => unlisten?.();
+    void listen<{ traceId: string | null; choices: LabelChoice[] }>(
+      "toki://label-choices",
+      (event) => {
+        setLabelChoices({
+          traceId: event.payload.traceId,
+          choices: event.payload.choices,
+        });
+      },
+    )
+      .then((stop) => {
+        unlistenChoices = stop;
+      })
+      .catch(() => undefined);
+
+    return () => {
+      unlistenKept?.();
+      unlistenChoices?.();
+    };
   }, []);
+
+  /*
+   * Fetching the choices the moment the dial says the answer was wrong.
+   *
+   * Lazily, because the list is a couple of hundred controls and most answers
+   * are never corrected. Early, because somebody who has just decided an
+   * answer was wrong is about to look for the right control, and a list that
+   * appears after they have gone looking is a list they stopped trusting.
+   *
+   * Asked once per answer: the guard is the trace, not the score, so dragging
+   * the dial across the midpoint repeatedly does not ask again.
+   */
+  const askedForChoicesRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!labellingBuild || !correctionIsAnswerable(labelScoreDraft)) {
+      return;
+    }
+
+    if (guidanceTraceId == null || askedForChoicesRef.current === guidanceTraceId) {
+      return;
+    }
+
+    askedForChoicesRef.current = guidanceTraceId;
+    emitTo("overlay", "toki://overlay-command", {
+      type: "request-label-choices",
+    } satisfies OverlayCommand).catch(() => undefined);
+  }, [guidanceTraceId, labelScoreDraft]);
+
+  /*
+   * A pick made and then disowned by the dial.
+   *
+   * Dragging back above the midpoint says the answer was broadly right, and a
+   * correction naming some other control contradicts that. Dropped here rather
+   * than refused at submit, so the list closing is what tells somebody the
+   * pick went with it.
+   */
+  useEffect(() => {
+    if (!correctionIsAnswerable(labelScoreDraft) && labelCorrection != null) {
+      setLabelCorrection(null);
+    }
+  }, [labelScoreDraft, labelCorrection]);
 
   function sendVerdict(score: number) {
     emitTo("overlay", "toki://overlay-command", {
@@ -7344,13 +7488,20 @@ function SettingsWindowApp() {
       // What this window was showing when the button was pressed. The overlay
       // refuses the row if it is holding anything else by the time it arrives.
       traceId: guidanceTraceId,
+      // Only sent while the dial still says wrong. Above the midpoint the pick
+      // has already been dropped, and this keeps that true of what goes out
+      // even if a submit and a drag land in the same tick.
+      shouldHaveChosen: correctionIsAnswerable(score) ? labelCorrection : null,
     } satisfies OverlayCommand).catch(() => undefined);
 
     // Cleared on send. A note left in the box would be attached to the next
     // answer as well, which is a sentence about the wrong screen, and a dial
-    // left where it was is a score about it too.
+    // left where it was is a score about it too -- and a pick left standing is
+    // a control named as the answer to a question nobody has asked yet.
     setLabelNote("");
     setLabelScoreDraft(usefulAtOrAbove);
+    setLabelCorrection(null);
+    setLabelChoiceQuery("");
   }
 
   const [textCommandOpen, setTextCommandOpen] = useState(false);
@@ -7855,6 +8006,22 @@ function SettingsWindowApp() {
                   onNoteChange: setLabelNote,
                   onScoreChange: setLabelScoreDraft,
                   onSubmit: sendVerdict,
+                  /*
+                    Null until the overlay has answered for this answer, which
+                    is not the same as an empty list. "Still fetching" and
+                    "there was nothing to choose from" need different words:
+                    the first asks somebody to wait and the second tells them
+                    the probe came back empty, which is itself the finding.
+                  */
+                  choices:
+                    labelChoices != null &&
+                    labelChoices.traceId === guidanceTraceId
+                      ? labelChoices.choices
+                      : null,
+                  choiceQuery: labelChoiceQuery,
+                  correction: labelCorrection,
+                  onChoiceQueryChange: setLabelChoiceQuery,
+                  onCorrectionChange: setLabelCorrection,
                 }
               : null
           }
