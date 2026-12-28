@@ -7943,18 +7943,24 @@ function SettingsWindowApp() {
    * Escape produces, which is a peek rather than nothing, so it can still be
    * reached without going back to the menu bar.
    *
-   * Four things hold it open, and each is a case where disappearing would
+   * Five things hold it open, and each is a case where disappearing would
    * destroy something: a recording in progress, a request already sent, a
-   * warning waiting to be acknowledged before Toki will reveal a target, and
-   * the pointer being over the panel at all. The last one matters most in
-   * practice -- reading a message is indistinguishable from inactivity, and a
-   * panel that vanishes mid-sentence is worse than one that lingers.
+   * warning waiting to be acknowledged before Toki will reveal a target, a
+   * judgement half made, and the pointer being over the panel at all. The
+   * last one matters most in practice -- reading a message is
+   * indistinguishable from inactivity, and a panel that vanishes mid-sentence
+   * is worse than one that lingers.
+   *
+   * The judgement was added after the list of controls arrived: finding the
+   * right one among a couple of hundred is minutes of reading, and five
+   * seconds of stillness is how long it takes to read two of them.
    */
   const idleHoldRef = useRef(false);
   idleHoldRef.current =
     voiceActive ||
     isRefreshingCapture ||
     topStatus?.mode === "confirming" ||
+    (judgeableTraceId != null && correctionIsAnswerable(labelScoreDraft)) ||
     pointerOverPanel;
 
   useEffect(() => {
