@@ -515,14 +515,26 @@ export function TokiTopUtilitySurface({
             */
             <form
               className="toki-labelling"
+              /*
+                Dimmed, not hidden, when there is no answer to judge.
+                Hidden would make the panel jump every time guidance settled,
+                and an enabled dial over nothing lets somebody set a score and
+                write a note before finding out there was nothing to attach
+                them to -- which is how the first real attempt at this went.
+              */
+              data-idle={!labelling.hasAnswer}
               onSubmit={(event) => {
                 event.preventDefault();
+                if (!labelling.hasAnswer) {
+                  return;
+                }
                 labelling.onSubmit(labelling.score);
               }}
             >
               <ScoreDial
                 score={labelling.score}
                 onChange={labelling.onScoreChange}
+                disabled={!labelling.hasAnswer}
               />
               {/*
                 Outside the circle, not in it. At this size a number in the
@@ -539,6 +551,7 @@ export function TokiTopUtilitySurface({
                 aria-label="A note about this answer"
                 spellCheck={false}
                 autoComplete="off"
+                disabled={!labelling.hasAnswer}
                 onChange={(event) => labelling.onNoteChange(event.target.value)}
               />
               {/*
@@ -546,12 +559,20 @@ export function TokiTopUtilitySurface({
                 a pair of them would ask the same question twice and leave the
                 row's score and its button able to disagree.
               */}
-              <button type="submit" className="toki-labelling-submit">
+              <button
+                type="submit"
+                className="toki-labelling-submit"
+                disabled={!labelling.hasAnswer}
+              >
                 submit
               </button>
               {labelling.status != null && <small>{labelling.status}</small>}
-              {correctionIsAnswerable(labelling.score) && (
-                <CorrectionPicker labelling={labelling} />
+              {!labelling.hasAnswer ? (
+                <small>Nothing to judge yet. Ask Toki something.</small>
+              ) : (
+                correctionIsAnswerable(labelling.score) && (
+                  <CorrectionPicker labelling={labelling} />
+                )
               )}
             </form>
           )}
@@ -689,10 +710,35 @@ function useFittedHeight(
     // Content can change height without a tab change: a status message
     // arrives, an error appears, the plan finishes loading.
     const observer = new ResizeObserver(send);
-    for (const child of Array.from(element.children)) {
-      observer.observe(child);
-    }
-    return () => observer.disconnect();
+
+    const watch = () => {
+      observer.disconnect();
+      for (const child of Array.from(element.children)) {
+        observer.observe(child);
+      }
+      send();
+    };
+
+    watch();
+
+    /*
+     * Re-observed whenever the tree changes, not once at the start.
+     *
+     * A size observer only reports on the elements it was handed. React swaps
+     * the panel's body for a different element between modes, and sections
+     * appear inside it that were not there when this ran -- so the observer
+     * was left watching nodes that had been detached, and a block added below
+     * everything else resized nothing anybody was listening to. The panel then
+     * kept the height it had before the block existed and cut it off at the
+     * window edge, which is exactly what it looked like.
+     */
+    const added = new MutationObserver(watch);
+    added.observe(element, { childList: true, subtree: true });
+
+    return () => {
+      observer.disconnect();
+      added.disconnect();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [expanded, ...whenTheseChange]);
 }
@@ -795,9 +841,12 @@ function getCameraControlMessage({
 function ScoreDial({
   score,
   onChange,
+  disabled = false,
 }: {
   score: number;
   onChange: (value: number) => void;
+  /** Nothing to judge, so the dial reads rather than steers. */
+  disabled?: boolean;
 }) {
   const dialRef = useRef<HTMLDivElement | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -850,7 +899,11 @@ function ScoreDial({
       ref={dialRef}
       className="toki-score-dial"
       role="slider"
-      tabIndex={0}
+      // Out of the tab order and announced as unavailable when there is
+      // nothing to judge, so it is not only the colour that says so.
+      tabIndex={disabled ? -1 : 0}
+      aria-disabled={disabled}
+      data-disabled={disabled || undefined}
       aria-label="How right this answer was"
       aria-orientation="horizontal"
       aria-valuemin={labelScoreMin}
@@ -859,6 +912,10 @@ function ScoreDial({
       aria-valuetext={`${value} per cent, ${describeScore(value)}`}
       data-dragging={dragging ? "" : undefined}
       onPointerDown={(event) => {
+        if (disabled) {
+          return;
+        }
+
         event.preventDefault();
         setDragging(true);
 
@@ -869,9 +926,17 @@ function ScoreDial({
         }
       }}
       onWheel={(event) => {
+        if (disabled) {
+          return;
+        }
+
         onChange(stepScore(value, event.deltaY > 0 ? -1 : 1));
       }}
       onKeyDown={(event) => {
+        if (disabled) {
+          return;
+        }
+
         if (event.key === "ArrowRight" || event.key === "ArrowUp") {
           event.preventDefault();
           onChange(stepScore(value, 1));
@@ -942,9 +1007,7 @@ function CorrectionPicker({ labelling }: { labelling: UtilityLabelling }) {
     <div className="toki-labelling-pick">
       <p>Which one should it have pointed at?</p>
 
-      {!labelling.hasAnswer ? (
-        <small>No answer on screen to judge yet.</small>
-      ) : choices == null ? (
+      {choices == null ? (
         <small>Fetching what it had to choose from…</small>
       ) : choices.length === 0 ? (
         /*
