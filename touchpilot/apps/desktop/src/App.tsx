@@ -6524,340 +6524,358 @@ function OverlayWindowApp() {
     };
   }, [viewport, guidanceFixture, guidanceResult]);
 
+  /*
+   * The handler, kept current without re-registering the listener.
+   *
+   * This used to subscribe inside an effect that depends on the debug
+   * snapshot, so it tore the listener down and built a new one many times a
+   * second -- the only way the closure could see fresh state. `listen`
+   * resolves a tick after it is called, which left a gap with nothing
+   * subscribed at all, and a command emitted into that gap was dropped with
+   * no error anywhere.
+   *
+   * Rare enough to look like nothing for a command somebody presses, and
+   * fatal for one the panel sends by itself: asking for the list of controls
+   * fires once, so landing in the gap meant "Fetching what it had to choose
+   * from..." and then silence, for good.
+   *
+   * A ref holds the latest handler and the subscription is made once, so
+   * there is no gap, nothing to leak, and the closure is never stale.
+   */
+  const overlayCommandHandlerRef = useRef<
+    (event: { payload: OverlayCommand }) => void | Promise<void>
+  >(() => undefined);
+
+  overlayCommandHandlerRef.current = async (event: {
+    payload: OverlayCommand;
+  }) => {
+    if (event.payload.type === "refresh-capture") {
+      await refreshCaptureMetadata(
+        event.payload.goal,
+        event.payload.providerMode ?? "unavailable",
+      );
+      return;
+    }
+
+    if (event.payload.type === "run-real-guidance-smoke") {
+      await refreshCaptureMetadata("Show me what to click next.", "real", {
+        source: "debug",
+      });
+      return;
+    }
+
+    if (event.payload.type === "toggle-pause") {
+      cancelVoiceRuntime();
+      setOverlayState((currentState) =>
+        currentState === "paused" ? "guiding" : "paused",
+      );
+      return;
+    }
+
+    if (event.payload.type === "reveal-risky-target") {
+      if (
+        safetyDecision?.action !== "confirm" ||
+        guidanceResult?.step?.target == null
+      ) {
+        return;
+      }
+
+      setRiskTargetRevealed(true);
+      setOverlayState("guiding");
+      requestTopUtilityMode("peek");
+      return;
+    }
+
+    if (event.payload.type === "request-state") {
+      await publishRuntimeSnapshots({ includeDebug: true, forceDebug: true });
+    }
+
+    if (event.payload.type === "set-state") {
+      setOverlayState(event.payload.state);
+      return;
+    }
+
+    if (event.payload.type === "set-guidance-fixture") {
+      setGuidanceFixture(event.payload.fixture);
+      return;
+    }
+
+    if (event.payload.type === "start-mock-workflow") {
+      const plan = createMockWorkflowPlan(event.payload.goal);
+
+      if (plan == null) {
+        setWorkflowRuntime({
+          status: "blocked",
+          plan: null,
+          currentStepIndex: -1,
+          lastVerification: {
+            status: "blocked",
+            checkedAt: new Date().toISOString(),
+            message: "No mock workflow exists for this goal.",
+          },
+          blockedReason: "No mock workflow exists for this goal.",
+        });
+        return;
+      }
+
+      setOverlayState("guiding");
+      setWorkflowRuntime(
+        setWorkflowActiveStep(
+          {
+            status: "planning",
+            plan,
+            currentStepIndex: 0,
+            lastVerification: {
+              status: "untested",
+            },
+          },
+          0,
+        ),
+      );
+      return;
+    }
+
+    if (event.payload.type === "clear-workflow") {
+      setWorkflowRuntime(createEmptyWorkflowRuntimeState());
+      return;
+    }
+
+    if (event.payload.type === "continue-guidance-session") {
+      await continueGuidanceSession();
+      return;
+    }
+
+    if (event.payload.type === "advance-workflow-step") {
+      await advanceActiveWorkflowStep();
+      return;
+    }
+
+    if (event.payload.type === "retreat-workflow-step") {
+      setWorkflowRuntime((currentState) =>
+        setWorkflowActiveStep(currentState, currentState.currentStepIndex - 1),
+      );
+      setOverlayState("guiding");
+      return;
+    }
+
+    if (event.payload.type === "stop-workflow") {
+      setWorkflowRuntime((currentState) => ({
+        ...createEmptyWorkflowRuntimeState(),
+        status: currentState.plan == null ? "idle" : "cancelled",
+        plan: currentState.plan,
+        currentStepIndex: currentState.currentStepIndex,
+        currentStepId: currentState.currentStepId,
+        lastVerification: {
+          status: "blocked",
+          message: "Workflow stopped manually.",
+        },
+        blockedReason: "Workflow stopped manually.",
+      }));
+      setOverlayState("idle");
+      return;
+    }
+
+    if (event.payload.type === "auth-changed") {
+      // Drop the in-memory copy so the next guidance request reads the store
+      // again. A sign-out has to be noticed here: the token this window holds
+      // stays valid until it expires, so without this the overlay would keep
+      // making paid requests as a user who has signed out.
+      authSessionRef.current?.invalidate();
+      setUpgradeRequired(false);
+      return;
+    }
+
+    if (event.payload.type === "set-camera-gestures-enabled") {
+      setCameraGesturesEnabled(event.payload.enabled);
+      return;
+    }
+
+    if (event.payload.type === "refresh-camera-devices") {
+      setGestureDeviceRefreshToken((currentToken) => currentToken + 1);
+      return;
+    }
+
+    if (event.payload.type === "start-gesture-calibration") {
+      setGestureCalibration(startGestureCalibration(new Date().toISOString()));
+      return;
+    }
+
+    if (event.payload.type === "accept-gesture-calibration-sample") {
+      const now = new Date().toISOString();
+      const result = acceptGestureCalibrationCandidate({
+        session: gestureCalibration,
+        now,
+        profileId:
+          adaptiveGestureProfile?.profileId ??
+          `gesture-profile-${crypto.randomUUID()}`,
+        existingProfile: adaptiveGestureProfile,
+      });
+      setGestureCalibration(result.session);
+      if (result.profile != null) {
+        saveAdaptiveGestureProfile(getBrowserStorage(), result.profile);
+        setAdaptiveGestureProfile(result.profile);
+      }
+      return;
+    }
+
+    if (event.payload.type === "reject-gesture-calibration-sample") {
+      setGestureCalibration((current) =>
+        rejectGestureCalibrationCandidate(current, new Date().toISOString()),
+      );
+      return;
+    }
+
+    if (event.payload.type === "reset-gesture-profile") {
+      clearAdaptiveGestureProfile(getBrowserStorage());
+      setAdaptiveGestureProfile(null);
+      setGestureCalibration(
+        createIdleGestureCalibrationSession(new Date().toISOString()),
+      );
+      return;
+    }
+
+    if (event.payload.type === "set-pointer-explanation-speech-muted") {
+      setPointerExplanationSpeechMuted(event.payload.muted);
+      getBrowserStorage()?.setItem(
+        POINTER_EXPLANATION_SPEECH_MUTED_KEY,
+        String(event.payload.muted),
+      );
+      if (event.payload.muted) {
+        window.speechSynthesis?.cancel();
+      }
+      return;
+    }
+
+    if (event.payload.type === "set-diagnostics-settings") {
+      const previous = loadDiagnosticsSettings();
+      const next = saveDiagnosticsSettings(
+        normalizeDiagnosticsSettings(event.payload.settings),
+      );
+      setDiagnosticsSettings(next);
+      // Withdrawing consent has to take the collected files with it,
+      // otherwise "off" only means "stops growing".
+      if (shouldClearDiagnosticsOnChange(previous, next)) {
+        void clearTokiDebugExport().catch(() => undefined);
+      }
+      return;
+    }
+
+    if (event.payload.type === "clear-diagnostics") {
+      void clearTokiDebugExport().catch(() => undefined);
+      return;
+    }
+
+    if (event.payload.type === "open-permission-notch") {
+      // The first run has finished introducing itself; permissions happen in
+      // the panel from here.
+      requestTopUtilityMode("expanded", { focus: true });
+      return;
+    }
+
+    if (event.payload.type === "introduce-creature") {
+      setArrivalStartedAt(Date.now());
+      return;
+    }
+
+    if (event.payload.type === "start-circle-select") {
+      /*
+       * Its own chord, and its own command.
+       *
+       * Arming this from the talk key meant one movement had to mean two
+       * things at once, and which one it meant depended on whether a camera
+       * was running. Command with Right Option says which was meant.
+       */
+      pointerCircleRef.current = armPointerCircle(Date.now());
+      setPointerCircle(pointerCircleRef.current);
+      return;
+    }
+
+    if (event.payload.type === "end-circle-select") {
+      // A loop still being drawn is dropped rather than completed. Letting go
+      // is not agreement about a half-drawn shape.
+      pointerCircleRef.current = disarmPointerCircle();
+      setPointerCircle(pointerCircleRef.current);
+
+      // If the circle closed and Toki started listening because of it, this
+      // release is the end of the sentence, not just the end of the gesture.
+      if (circleVoiceRef.current) {
+        circleVoiceRef.current = false;
+        await submitVoiceListening();
+      }
+
+      return;
+    }
+
+    if (event.payload.type === "start-voice-listening") {
+      await startVoiceListening(
+        event.payload.source,
+        event.payload.gestureContext,
+      );
+      return;
+    }
+
+    if (event.payload.type === "stop-voice-listening") {
+      // The circle is not disarmed here any more. It has its own chord and
+      // its own start and end, so speaking neither begins nor ends one.
+      stopVoiceListening();
+      return;
+    }
+
+    if (event.payload.type === "submit-voice-listening") {
+      await submitVoiceListening();
+      return;
+    }
+
+    if (event.payload.type === "submit-text-command") {
+      acceptTypedCommand(event.payload.text);
+      return;
+    }
+
+    if (labellingBuild && event.payload.type === "label-guidance") {
+      await keepGuidanceLabel(
+        event.payload.score,
+        event.payload.note,
+        event.payload.traceId,
+        event.payload.shouldHaveChosen,
+      );
+      return;
+    }
+
+    if (labellingBuild && event.payload.type === "request-label-choices") {
+      /*
+       * Answered with the trace it was asked about, not just the list.
+       *
+       * The panel and the overlay are not in lockstep, so a reply can arrive
+       * after a new command has already moved the overlay on. Carrying the
+       * trace lets the panel throw away a list that is about a different
+       * answer, instead of showing controls from the previous screen as the
+       * choices for this one.
+       */
+      await emitTo("settings", "toki://label-choices", {
+        traceId: judgeableTraceId,
+        choices:
+          judgeableSnapshot == null
+            ? []
+            : labelChoicesFor(judgeableSnapshot),
+      }).catch(() => undefined);
+      return;
+    }
+  };
+
   useEffect(() => {
     let unlistenCommand: (() => void) | undefined;
     let disposedCommands = false;
 
-    listen<OverlayCommand>("toki://overlay-command", async (event) => {
-      if (event.payload.type === "refresh-capture") {
-        await refreshCaptureMetadata(
-          event.payload.goal,
-          event.payload.providerMode ?? "unavailable",
-        );
-        return;
-      }
-
-      if (event.payload.type === "run-real-guidance-smoke") {
-        await refreshCaptureMetadata("Show me what to click next.", "real", {
-          source: "debug",
-        });
-        return;
-      }
-
-      if (event.payload.type === "toggle-pause") {
-        cancelVoiceRuntime();
-        setOverlayState((currentState) =>
-          currentState === "paused" ? "guiding" : "paused",
-        );
-        return;
-      }
-
-      if (event.payload.type === "reveal-risky-target") {
-        if (
-          safetyDecision?.action !== "confirm" ||
-          guidanceResult?.step?.target == null
-        ) {
-          return;
-        }
-
-        setRiskTargetRevealed(true);
-        setOverlayState("guiding");
-        requestTopUtilityMode("peek");
-        return;
-      }
-
-      if (event.payload.type === "request-state") {
-        await publishRuntimeSnapshots({ includeDebug: true, forceDebug: true });
-      }
-
-      if (event.payload.type === "set-state") {
-        setOverlayState(event.payload.state);
-        return;
-      }
-
-      if (event.payload.type === "set-guidance-fixture") {
-        setGuidanceFixture(event.payload.fixture);
-        return;
-      }
-
-      if (event.payload.type === "start-mock-workflow") {
-        const plan = createMockWorkflowPlan(event.payload.goal);
-
-        if (plan == null) {
-          setWorkflowRuntime({
-            status: "blocked",
-            plan: null,
-            currentStepIndex: -1,
-            lastVerification: {
-              status: "blocked",
-              checkedAt: new Date().toISOString(),
-              message: "No mock workflow exists for this goal.",
-            },
-            blockedReason: "No mock workflow exists for this goal.",
-          });
-          return;
-        }
-
-        setOverlayState("guiding");
-        setWorkflowRuntime(
-          setWorkflowActiveStep(
-            {
-              status: "planning",
-              plan,
-              currentStepIndex: 0,
-              lastVerification: {
-                status: "untested",
-              },
-            },
-            0,
-          ),
-        );
-        return;
-      }
-
-      if (event.payload.type === "clear-workflow") {
-        setWorkflowRuntime(createEmptyWorkflowRuntimeState());
-        return;
-      }
-
-      if (event.payload.type === "continue-guidance-session") {
-        await continueGuidanceSession();
-        return;
-      }
-
-      if (event.payload.type === "advance-workflow-step") {
-        await advanceActiveWorkflowStep();
-        return;
-      }
-
-      if (event.payload.type === "retreat-workflow-step") {
-        setWorkflowRuntime((currentState) =>
-          setWorkflowActiveStep(currentState, currentState.currentStepIndex - 1),
-        );
-        setOverlayState("guiding");
-        return;
-      }
-
-      if (event.payload.type === "stop-workflow") {
-        setWorkflowRuntime((currentState) => ({
-          ...createEmptyWorkflowRuntimeState(),
-          status: currentState.plan == null ? "idle" : "cancelled",
-          plan: currentState.plan,
-          currentStepIndex: currentState.currentStepIndex,
-          currentStepId: currentState.currentStepId,
-          lastVerification: {
-            status: "blocked",
-            message: "Workflow stopped manually.",
-          },
-          blockedReason: "Workflow stopped manually.",
-        }));
-        setOverlayState("idle");
-        return;
-      }
-
-      if (event.payload.type === "auth-changed") {
-        // Drop the in-memory copy so the next guidance request reads the store
-        // again. A sign-out has to be noticed here: the token this window holds
-        // stays valid until it expires, so without this the overlay would keep
-        // making paid requests as a user who has signed out.
-        authSessionRef.current?.invalidate();
-        setUpgradeRequired(false);
-        return;
-      }
-
-      if (event.payload.type === "set-camera-gestures-enabled") {
-        setCameraGesturesEnabled(event.payload.enabled);
-        return;
-      }
-
-      if (event.payload.type === "refresh-camera-devices") {
-        setGestureDeviceRefreshToken((currentToken) => currentToken + 1);
-        return;
-      }
-
-      if (event.payload.type === "start-gesture-calibration") {
-        setGestureCalibration(startGestureCalibration(new Date().toISOString()));
-        return;
-      }
-
-      if (event.payload.type === "accept-gesture-calibration-sample") {
-        const now = new Date().toISOString();
-        const result = acceptGestureCalibrationCandidate({
-          session: gestureCalibration,
-          now,
-          profileId:
-            adaptiveGestureProfile?.profileId ??
-            `gesture-profile-${crypto.randomUUID()}`,
-          existingProfile: adaptiveGestureProfile,
-        });
-        setGestureCalibration(result.session);
-        if (result.profile != null) {
-          saveAdaptiveGestureProfile(getBrowserStorage(), result.profile);
-          setAdaptiveGestureProfile(result.profile);
-        }
-        return;
-      }
-
-      if (event.payload.type === "reject-gesture-calibration-sample") {
-        setGestureCalibration((current) =>
-          rejectGestureCalibrationCandidate(current, new Date().toISOString()),
-        );
-        return;
-      }
-
-      if (event.payload.type === "reset-gesture-profile") {
-        clearAdaptiveGestureProfile(getBrowserStorage());
-        setAdaptiveGestureProfile(null);
-        setGestureCalibration(
-          createIdleGestureCalibrationSession(new Date().toISOString()),
-        );
-        return;
-      }
-
-      if (event.payload.type === "set-pointer-explanation-speech-muted") {
-        setPointerExplanationSpeechMuted(event.payload.muted);
-        getBrowserStorage()?.setItem(
-          POINTER_EXPLANATION_SPEECH_MUTED_KEY,
-          String(event.payload.muted),
-        );
-        if (event.payload.muted) {
-          window.speechSynthesis?.cancel();
-        }
-        return;
-      }
-
-      if (event.payload.type === "set-diagnostics-settings") {
-        const previous = loadDiagnosticsSettings();
-        const next = saveDiagnosticsSettings(
-          normalizeDiagnosticsSettings(event.payload.settings),
-        );
-        setDiagnosticsSettings(next);
-        // Withdrawing consent has to take the collected files with it,
-        // otherwise "off" only means "stops growing".
-        if (shouldClearDiagnosticsOnChange(previous, next)) {
-          void clearTokiDebugExport().catch(() => undefined);
-        }
-        return;
-      }
-
-      if (event.payload.type === "clear-diagnostics") {
-        void clearTokiDebugExport().catch(() => undefined);
-        return;
-      }
-
-      if (event.payload.type === "open-permission-notch") {
-        // The first run has finished introducing itself; permissions happen in
-        // the panel from here.
-        requestTopUtilityMode("expanded", { focus: true });
-        return;
-      }
-
-      if (event.payload.type === "introduce-creature") {
-        setArrivalStartedAt(Date.now());
-        return;
-      }
-
-      if (event.payload.type === "start-circle-select") {
-        /*
-         * Its own chord, and its own command.
-         *
-         * Arming this from the talk key meant one movement had to mean two
-         * things at once, and which one it meant depended on whether a camera
-         * was running. Command with Right Option says which was meant.
-         */
-        pointerCircleRef.current = armPointerCircle(Date.now());
-        setPointerCircle(pointerCircleRef.current);
-        return;
-      }
-
-      if (event.payload.type === "end-circle-select") {
-        // A loop still being drawn is dropped rather than completed. Letting go
-        // is not agreement about a half-drawn shape.
-        pointerCircleRef.current = disarmPointerCircle();
-        setPointerCircle(pointerCircleRef.current);
-
-        // If the circle closed and Toki started listening because of it, this
-        // release is the end of the sentence, not just the end of the gesture.
-        if (circleVoiceRef.current) {
-          circleVoiceRef.current = false;
-          await submitVoiceListening();
-        }
-
-        return;
-      }
-
-      if (event.payload.type === "start-voice-listening") {
-        await startVoiceListening(
-          event.payload.source,
-          event.payload.gestureContext,
-        );
-        return;
-      }
-
-      if (event.payload.type === "stop-voice-listening") {
-        // The circle is not disarmed here any more. It has its own chord and
-        // its own start and end, so speaking neither begins nor ends one.
-        stopVoiceListening();
-        return;
-      }
-
-      if (event.payload.type === "submit-voice-listening") {
-        await submitVoiceListening();
-        return;
-      }
-
-      if (event.payload.type === "submit-text-command") {
-        acceptTypedCommand(event.payload.text);
-        return;
-      }
-
-      if (labellingBuild && event.payload.type === "label-guidance") {
-        await keepGuidanceLabel(
-          event.payload.score,
-          event.payload.note,
-          event.payload.traceId,
-          event.payload.shouldHaveChosen,
-        );
-        return;
-      }
-
-      if (labellingBuild && event.payload.type === "request-label-choices") {
-        /*
-         * Answered with the trace it was asked about, not just the list.
-         *
-         * The panel and the overlay are not in lockstep, so a reply can arrive
-         * after a new command has already moved the overlay on. Carrying the
-         * trace lets the panel throw away a list that is about a different
-         * answer, instead of showing controls from the previous screen as the
-         * choices for this one.
-         */
-        await emitTo("settings", "toki://label-choices", {
-          traceId: judgeableTraceId,
-          choices:
-            judgeableSnapshot == null
-              ? []
-              : labelChoicesFor(judgeableSnapshot),
-        }).catch(() => undefined);
-        return;
-      }
-    })
+    listen<OverlayCommand>("toki://overlay-command", (event) =>
+      overlayCommandHandlerRef.current(event),
+    )
       .then((cleanup) => {
         /*
          * Registered after this effect was already torn down.
          *
-         * `listen` resolves a tick later, and this effect re-runs whenever the
-         * debug snapshot changes -- which is many times a second. Without this
-         * check a listener that resolved after its own cleanup was never
-         * removed, so they accumulated, and every command was handled once per
-         * leaked listener.
-         *
-         * Two symptoms, one cause. Pressing a verdict wrote the row two or
-         * three times over. And each leaked listener held a stale
-         * `guidanceRequest`, so the check that a judgement is about the answer
-         * on screen failed inside it -- printing "the screen moved on" about a
-         * perfectly current answer while a live listener wrote the row anyway.
-         *
-         * The other listeners in this file already guard this way.
+         * `listen` resolves a tick later, so a subscription can still arrive
+         * after the window has gone. Kept now that the effect runs once,
+         * because once is not never.
          */
         if (disposedCommands) {
           cleanup();
@@ -6874,14 +6892,7 @@ function OverlayWindowApp() {
       disposedCommands = true;
       unlistenCommand?.();
     };
-  }, [
-    overlaySnapshot,
-    debugSnapshot,
-    viewport,
-    guidanceResult,
-    workflowRuntime,
-    safetyDecision,
-  ]);
+  }, []);
 
   useEffect(() => {
     const command = voiceRuntime.pendingCommand;
@@ -7513,21 +7524,53 @@ function SettingsWindowApp() {
    * Asked once per answer: the guard is the trace, not the score, so dragging
    * the dial across the midpoint repeatedly does not ask again.
    */
-  const askedForChoicesRef = useRef<string | null>(null);
   useEffect(() => {
     if (!labellingBuild || !correctionIsAnswerable(labelScoreDraft)) {
       return;
     }
 
-    if (judgeableTraceId == null || askedForChoicesRef.current === judgeableTraceId) {
+    if (judgeableTraceId == null) {
       return;
     }
 
-    askedForChoicesRef.current = judgeableTraceId;
-    emitTo("overlay", "toki://overlay-command", {
-      type: "request-label-choices",
-    } satisfies OverlayCommand).catch(() => undefined);
-  }, [judgeableTraceId, labelScoreDraft]);
+    // Already in hand for this answer.
+    if (labelChoices != null && labelChoices.traceId === judgeableTraceId) {
+      return;
+    }
+
+    const ask = () =>
+      emitTo("overlay", "toki://overlay-command", {
+        type: "request-label-choices",
+      } satisfies OverlayCommand).catch(() => undefined);
+
+    ask();
+
+    /*
+     * Asked again until the answer comes, rather than once and hoped for.
+     *
+     * A command crosses between two windows and can be lost on the way --
+     * that is how this first went wrong, and a single request meant the panel
+     * said it was fetching and then waited for ever. Repeating costs one
+     * event every second and ends the moment the list arrives, which is what
+     * the condition above checks. Giving up after a while is deliberate too:
+     * a panel that retries silently for ten minutes is a panel that never
+     * tells anybody something is broken.
+     */
+    let attempts = 0;
+    const timer = window.setInterval(() => {
+      attempts += 1;
+
+      if (attempts > 6) {
+        window.clearInterval(timer);
+        setLabelStatus("Could not reach the list of controls. Ask again.");
+        return;
+      }
+
+      ask();
+    }, 1000);
+
+    return () => window.clearInterval(timer);
+  }, [judgeableTraceId, labelScoreDraft, labelChoices]);
 
   /*
    * A pick made and then disowned by the dial.
