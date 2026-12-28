@@ -703,14 +703,28 @@ function useFittedHeight(
     }
 
     const send = () => {
-      // The panel is `position: fixed; inset: 0`, so it fills the window rather
-      // than reporting what it needs. Its children are what have a natural
-      // height.
-      const measured = Array.from(element.children).reduce(
+      /*
+       * The panel measures itself, not the sum of its children.
+       *
+       * It used to add up the children, from a time when the shell was
+       * `inset: 0` and filled its window so could not be asked. The shell now
+       * has `bottom: auto`, so its own box is exactly its content -- and the
+       * sum was quietly short by every gap between the children, every
+       * margin, and the shell's own padding. Small when the panel was a row
+       * of buttons, and about eighty points once a list of controls appeared
+       * below them: enough that the list rendered outside the window, where
+       * it could not be scrolled or even reached, and moving towards it left
+       * the panel and collapsed it.
+       *
+       * The sum is kept as a floor, for the case where the shell is given a
+       * fixed height again and stops reporting what it needs.
+       */
+      const own = element.getBoundingClientRect().height;
+      const summed = Array.from(element.children).reduce(
         (total, child) => total + child.getBoundingClientRect().height,
         0,
       );
-      const height = Math.ceil(measured) + 1;
+      const height = Math.ceil(Math.max(own, summed)) + 1;
 
       // A pixel of jitter between measurements is normal on a fractional
       // display scale. Resizing on it would leave the window trembling.
@@ -728,6 +742,7 @@ function useFittedHeight(
 
     const watch = () => {
       observer.disconnect();
+      observer.observe(element);
       for (const child of Array.from(element.children)) {
         observer.observe(child);
       }
