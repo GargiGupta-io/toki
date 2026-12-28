@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { emitTo, listen } from "@tauri-apps/api/event";
 import { cursorPosition, getCurrentWindow } from "@tauri-apps/api/window";
+import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
 import {
   createInvalidMockGuidance,
   createLowConfidenceMockGuidance,
@@ -166,6 +167,8 @@ import { buildGuidanceLabel, canJudge } from "./guidanceLabels";
 import { labellingBuild } from "./labellingBuild";
 import { usefulAtOrAbove } from "./labelScore";
 import { correctionIsAnswerable, labelChoicesFor } from "./labelChoices";
+import { clickLandedOnOwnWindow, frameFromWindow } from "./ownWindowClicks";
+import type { ScreenFrame } from "./ownWindowClicks";
 import type { LabelChoice } from "./labelChoices";
 import type { ShouldHaveChosen } from "./guidanceLabels";
 import { blobIdlePolicy, isBlobResting } from "./blobIdleVisibility";
@@ -321,6 +324,15 @@ type OverlaySnapshot = {
    * all three, or the rows that matter most are the ones nobody can record.
    */
   judgeableTraceId: string | null;
+  /**
+   * What that answer was asked for, in the person's own words.
+   *
+   * Shown beside the dial. Once the held answer outlives the request that
+   * replaced it, "which answer is this about" stops being obvious from the
+   * screen, and a judgement about the wrong one is the failure this whole
+   * file exists to avoid.
+   */
+  judgeableGoal: string | null;
   overlayState: OverlayState;
   hasAcceptedGuidance: boolean;
   isRefreshingCapture: boolean;
@@ -506,6 +518,43 @@ function isHeldVoiceActivationSource(source: VoiceActivationSource): boolean {
 }
 
 const overlayWindow = getCurrentWindow();
+
+/*
+ * Toki's own windows, for deciding whether a click was progress on the task.
+ *
+ * The overlay is missing on purpose: it is the full display, so listing it
+ * would ignore every click there is. These two are panels somebody reaches
+ * for deliberately, and reaching for them is not doing the thing Toki asked.
+ */
+const ownClickableWindows = ["settings", "debug"] as const;
+
+async function readOwnWindowFrames(): Promise<ScreenFrame[]> {
+  const frames = await Promise.all(
+    ownClickableWindows.map(async (label) => {
+      try {
+        const windowHandle = await WebviewWindow.getByLabel(label);
+
+        if (windowHandle == null || !(await windowHandle.isVisible())) {
+          return null;
+        }
+
+        const [position, size, scaleFactor] = await Promise.all([
+          windowHandle.outerPosition(),
+          windowHandle.outerSize(),
+          windowHandle.scaleFactor(),
+        ]);
+
+        return frameFromWindow(position, size, scaleFactor);
+      } catch {
+        // A window that cannot be measured is not claimed. Guessing here
+        // would start swallowing clicks on the application underneath.
+        return null;
+      }
+    }),
+  );
+
+  return frames.filter((frame): frame is ScreenFrame => frame != null);
+}
 const currentWindowLabel = overlayWindow.label;
 
 const testTarget = {
@@ -1951,6 +2000,7 @@ function createEmptyDebugSnapshot(): DebugSnapshot {
   return {
     guidanceTraceId: null,
     judgeableTraceId: null,
+    judgeableGoal: null,
     overlayState: "idle",
     hasAcceptedGuidance: false,
     isRefreshingCapture: false,
@@ -3804,11 +3854,14 @@ function OverlayWindowApp() {
   // Declared above the snapshot that publishes it; the effect that fills it
   // lives further down, where `debugSnapshot` exists.
   const judgeableTraceId = judgeableSnapshot?.guidanceRequest?.traceId ?? null;
+  /** What was asked, so the panel can name the answer it is judging. */
+  const judgeableGoal = judgeableSnapshot?.guidanceRequest?.goal?.trim() ?? null;
 
   const overlaySnapshot = useMemo<OverlaySnapshot>(
     () => ({
       guidanceTraceId: guidanceRequest?.traceId ?? null,
       judgeableTraceId,
+      judgeableGoal,
       overlayState,
       hasAcceptedGuidance,
       isRefreshingCapture,
@@ -3824,6 +3877,7 @@ function OverlayWindowApp() {
       // object here would publish a new snapshot on every publish, which the
       // effect below would answer by holding a new one, forever.
       judgeableTraceId,
+      judgeableGoal,
       overlayState,
       hasAcceptedGuidance,
       isRefreshingCapture,
@@ -3943,10 +3997,13 @@ function OverlayWindowApp() {
    * visible, was routinely unrecordable by the time anybody reached for the
    * dial. The count said nobody was labelling. Nobody could.
    *
-   * Held until something genuinely supersedes it: a newer answer replaces it,
-   * and a new request clears it, because while one is in flight there is no
-   * settled answer and offering the previous one would invite a judgement
-   * about a screen that has gone.
+   * Held until a newer answer replaces it, and not cleared by a request
+   * starting. That was the first attempt and it was still too eager: Toki
+   * takes the next hop by itself the moment a click lands on the target, so
+   * the answer somebody is in the middle of judging was wiped by Toki getting
+   * on with the job. What stops a judgement attaching to the wrong answer is
+   * the trace check and the goal shown beside the dial, not the holder being
+   * emptied the instant anything happens.
    */
   useEffect(() => {
     if (!labellingBuild) {
@@ -4633,12 +4690,6 @@ function OverlayWindowApp() {
     setRiskTargetRevealed(false);
     setGuidanceRequest(null);
     setGuidanceResult(null);
-    // The previous answer stops being judgeable here and not before. While a
-    // new one is being worked out there is nothing settled on screen, and
-    // offering the old one would invite a judgement about a screen that has
-    // gone. It comes back the moment this request produces an answer, or a
-    // reason for having none.
-    setJudgeableSnapshot(null);
     setCaptureMetadata(null);
     setScreenshotCapture(null);
     setOverlayState("thinking");
@@ -6438,6 +6489,17 @@ function OverlayWindowApp() {
         return;
       }
 
+      /*
+       * A click on Toki's own panel is not progress on the task.
+       *
+       * Checked before anything else, and recorded as nothing at all rather
+       * than as a miss: a miss is a statement about where somebody aimed on
+       * the screen being guided, and this click was not on that screen.
+       */
+      if (clickLandedOnOwnWindow(click, await readOwnWindowFrames())) {
+        return;
+      }
+
       if (!isClickAwareArmed || target == null || activeStepId == null) {
         setClickAwareRuntime((currentState) => ({
           ...currentState,
@@ -7208,6 +7270,7 @@ function SettingsWindowApp() {
    */
   /** The answer the panel can judge. Null when there is nothing to judge. */
   const [judgeableTraceId, setJudgeableTraceId] = useState<string | null>(null);
+  const [judgeableGoal, setJudgeableGoal] = useState<string | null>(null);
   const [hasAcceptedGuidance, setHasAcceptedGuidance] = useState(false);
   const [isRefreshingCapture, setIsRefreshingCapture] = useState(false);
   const [voiceRuntime, setVoiceRuntime] = useState<VoiceRuntimeState>(() =>
@@ -7750,6 +7813,7 @@ function SettingsWindowApp() {
     listen<OverlaySnapshot>("toki://overlay-state", (event) => {
       setOverlayState(event.payload.overlayState);
       setJudgeableTraceId(event.payload.judgeableTraceId);
+      setJudgeableGoal(event.payload.judgeableGoal);
       setHasAcceptedGuidance(event.payload.hasAcceptedGuidance);
       setIsRefreshingCapture(event.payload.isRefreshingCapture);
       setVoiceRuntime(event.payload.voiceRuntime);
@@ -8125,6 +8189,7 @@ function SettingsWindowApp() {
                       ? labelChoices.choices
                       : null,
                   hasAnswer: judgeableTraceId != null,
+                  goal: judgeableGoal,
                   choiceQuery: labelChoiceQuery,
                   correction: labelCorrection,
                   onChoiceQueryChange: setLabelChoiceQuery,
