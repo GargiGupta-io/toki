@@ -285,10 +285,16 @@ const TOP_UTILITY_EXPANDED_WIDTH: f64 = 420.0;
 /// growing.
 const TOP_UTILITY_EXPANDED_HEIGHT: f64 = 210.0;
 
-/// The tallest the panel may become. Beyond this its own content scrolls,
-/// because a settings panel that reaches the bottom of the display has stopped
-/// being a panel hanging from the notch.
-const TOP_UTILITY_MAX_HEIGHT: f64 = 520.0;
+/// The tallest the panel may become, beyond which its content is unreachable:
+/// nothing inside it scrolls, so anything past this is drawn outside the
+/// window where it cannot be clicked, and moving towards it leaves the panel.
+///
+/// Raised from 520 when the panel gained a list of controls to choose the
+/// right answer from. A settings panel reaching the bottom of the display has
+/// stopped being a panel hanging from the notch, which is why there is a
+/// limit at all -- but 520 cut the list off, and a list nobody can reach is
+/// worse than a tall panel.
+const TOP_UTILITY_MAX_HEIGHT: f64 = 640.0;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
