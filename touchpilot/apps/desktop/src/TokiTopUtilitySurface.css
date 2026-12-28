@@ -1108,8 +1108,14 @@ button.toki-row:disabled {
   list-style: none;
   margin: 0;
   padding: 0;
-  max-height: 132px;
+  /* About six rows. The panel's own ceiling is what this has to fit inside,
+     and six is as many as fit with a two-line status above them. */
+  max-height: 180px;
   overflow-y: auto;
+  /* A list this long is reached by scrolling, and the panel sits above
+     whatever is being judged -- so the wheel must act on the list rather
+     than pass through to the window underneath. */
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   gap: 2px;
