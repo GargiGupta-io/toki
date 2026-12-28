@@ -162,7 +162,7 @@ import { canTakeAnotherHop, describeHopLimit } from "./guidanceHopLimit";
 import { greetingFor, greetingPolicy } from "./creatureGreeting";
 import { lastGoal, readCreatureMemory, rememberCommand } from "./creatureMemory";
 import { describeTypedCommand, readTypedCommand } from "./textCommand";
-import { buildGuidanceLabel } from "./guidanceLabels";
+import { buildGuidanceLabel, canJudge } from "./guidanceLabels";
 import { labellingBuild } from "./labellingBuild";
 import { usefulAtOrAbove } from "./labelScore";
 import { correctionIsAnswerable, labelChoicesFor } from "./labelChoices";
@@ -312,6 +312,15 @@ type OverlaySnapshot = {
    * silently to whatever command had started since.
    */
   guidanceTraceId: string | null;
+  /**
+   * The last answer that can still be judged, which outlives the one above.
+   *
+   * `guidanceTraceId` is whatever the overlay is holding right now, and it
+   * goes to null on its own: a hard failure clears it, the next request
+   * clears it, following the answer ends the session. Judging has to survive
+   * all three, or the rows that matter most are the ones nobody can record.
+   */
+  judgeableTraceId: string | null;
   overlayState: OverlayState;
   hasAcceptedGuidance: boolean;
   isRefreshingCapture: boolean;
@@ -1941,6 +1950,7 @@ function createEmptyDebugSnapshot(): DebugSnapshot {
 
   return {
     guidanceTraceId: null,
+    judgeableTraceId: null,
     overlayState: "idle",
     hasAcceptedGuidance: false,
     isRefreshingCapture: false,
@@ -3789,9 +3799,16 @@ function OverlayWindowApp() {
     voiceRuntime.status,
   ]);
 
+  const [judgeableSnapshot, setJudgeableSnapshot] =
+    useState<DebugSnapshot | null>(null);
+  // Declared above the snapshot that publishes it; the effect that fills it
+  // lives further down, where `debugSnapshot` exists.
+  const judgeableTraceId = judgeableSnapshot?.guidanceRequest?.traceId ?? null;
+
   const overlaySnapshot = useMemo<OverlaySnapshot>(
     () => ({
       guidanceTraceId: guidanceRequest?.traceId ?? null,
+      judgeableTraceId,
       overlayState,
       hasAcceptedGuidance,
       isRefreshingCapture,
@@ -3803,6 +3820,10 @@ function OverlayWindowApp() {
     }),
     [
       guidanceRequest,
+      // A string, so settling it costs one extra render and then stops. An
+      // object here would publish a new snapshot on every publish, which the
+      // effect below would answer by holding a new one, forever.
+      judgeableTraceId,
       overlayState,
       hasAcceptedGuidance,
       isRefreshingCapture,
@@ -3911,6 +3932,34 @@ function OverlayWindowApp() {
    * and a control that records with no acknowledgement is a control nobody
    * trusts is recording.
    */
+  /**
+   * The last answer anybody could be right or wrong about.
+   *
+   * Judging used to read whatever the overlay was holding at that instant,
+   * which meant the window to judge closed the moment the screen moved on --
+   * and it moves on by itself. A hard failure clears the request, so does the
+   * start of the next one, and following the answer ends the session. So the
+   * most valuable row of all, a wrong pick with the right control plainly
+   * visible, was routinely unrecordable by the time anybody reached for the
+   * dial. The count said nobody was labelling. Nobody could.
+   *
+   * Held until something genuinely supersedes it: a newer answer replaces it,
+   * and a new request clears it, because while one is in flight there is no
+   * settled answer and offering the previous one would invite a judgement
+   * about a screen that has gone.
+   */
+  useEffect(() => {
+    if (!labellingBuild) {
+      return;
+    }
+
+    // The same question the builder asks, so the panel can never offer a
+    // judgement the builder would then discard.
+    if (canJudge(debugSnapshot)) {
+      setJudgeableSnapshot(debugSnapshot);
+    }
+  }, [debugSnapshot]);
+
   async function keepGuidanceLabel(
     score: number,
     note: string | null,
@@ -3923,16 +3972,20 @@ function OverlayWindowApp() {
      * The panel is fed on a publish loop and pressing a button is a decision
      * made over seconds, so the two windows are not in lockstep. A command
      * started in that gap -- by a gesture, by the talk key, by a workflow step
-     * advancing on its own -- would leave this holding a different request,
-     * and the row would record that request's candidates under a verdict about
-     * the previous one. Silently, and indistinguishably from a real row.
+     * advancing on its own -- would leave this judging one answer and writing
+     * another one's candidates under it. Silently, and indistinguishably from
+     * a real row.
+     *
+     * Compared against the held answer rather than whatever the overlay has
+     * this instant. The guard is the same and refuses the same crossing; what
+     * changed is that the thing being guarded no longer evaporates on its own.
      *
      * Refused rather than guessed at. A judgement nobody made is worse than a
      * judgement that got away, because it looks exactly like the real ones.
      */
-    const currentTraceId = guidanceRequest?.traceId ?? null;
+    const currentTraceId = judgeableTraceId;
 
-    if (judgedTraceId !== currentTraceId) {
+    if (judgeableSnapshot == null || judgedTraceId !== currentTraceId) {
       await emitTo("settings", "toki://label-kept", {
         count: null,
         error: "The screen moved on. Ask again, then judge that answer.",
@@ -3941,7 +3994,7 @@ function OverlayWindowApp() {
     }
 
     const label = buildGuidanceLabel({
-      snapshot: debugSnapshot,
+      snapshot: judgeableSnapshot,
       score,
       recordedAt: new Date().toISOString(),
       note,
@@ -4580,6 +4633,12 @@ function OverlayWindowApp() {
     setRiskTargetRevealed(false);
     setGuidanceRequest(null);
     setGuidanceResult(null);
+    // The previous answer stops being judgeable here and not before. While a
+    // new one is being worked out there is nothing settled on screen, and
+    // offering the old one would invite a judgement about a screen that has
+    // gone. It comes back the moment this request produces an answer, or a
+    // reason for having none.
+    setJudgeableSnapshot(null);
     setCaptureMetadata(null);
     setScreenshotCapture(null);
     setOverlayState("thinking");
@@ -6773,8 +6832,11 @@ function OverlayWindowApp() {
          * choices for this one.
          */
         await emitTo("settings", "toki://label-choices", {
-          traceId: guidanceRequest?.traceId ?? null,
-          choices: labelChoicesFor(debugSnapshot),
+          traceId: judgeableTraceId,
+          choices:
+            judgeableSnapshot == null
+              ? []
+              : labelChoicesFor(judgeableSnapshot),
         }).catch(() => undefined);
         return;
       }
@@ -7133,7 +7195,8 @@ function SettingsWindowApp() {
    * Sent back with a verdict so the overlay can refuse one that has been
    * overtaken. The two windows are fed on a loop rather than in lockstep.
    */
-  const [guidanceTraceId, setGuidanceTraceId] = useState<string | null>(null);
+  /** The answer the panel can judge. Null when there is nothing to judge. */
+  const [judgeableTraceId, setJudgeableTraceId] = useState<string | null>(null);
   const [hasAcceptedGuidance, setHasAcceptedGuidance] = useState(false);
   const [isRefreshingCapture, setIsRefreshingCapture] = useState(false);
   const [voiceRuntime, setVoiceRuntime] = useState<VoiceRuntimeState>(() =>
@@ -7456,15 +7519,15 @@ function SettingsWindowApp() {
       return;
     }
 
-    if (guidanceTraceId == null || askedForChoicesRef.current === guidanceTraceId) {
+    if (judgeableTraceId == null || askedForChoicesRef.current === judgeableTraceId) {
       return;
     }
 
-    askedForChoicesRef.current = guidanceTraceId;
+    askedForChoicesRef.current = judgeableTraceId;
     emitTo("overlay", "toki://overlay-command", {
       type: "request-label-choices",
     } satisfies OverlayCommand).catch(() => undefined);
-  }, [guidanceTraceId, labelScoreDraft]);
+  }, [judgeableTraceId, labelScoreDraft]);
 
   /*
    * A pick made and then disowned by the dial.
@@ -7487,7 +7550,7 @@ function SettingsWindowApp() {
       note: labelNote.trim().length === 0 ? null : labelNote,
       // What this window was showing when the button was pressed. The overlay
       // refuses the row if it is holding anything else by the time it arrives.
-      traceId: guidanceTraceId,
+      traceId: judgeableTraceId,
       // Only sent while the dial still says wrong. Above the midpoint the pick
       // has already been dropped, and this keeps that true of what goes out
       // even if a submit and a drag land in the same tick.
@@ -7643,7 +7706,7 @@ function SettingsWindowApp() {
 
     listen<OverlaySnapshot>("toki://overlay-state", (event) => {
       setOverlayState(event.payload.overlayState);
-      setGuidanceTraceId(event.payload.guidanceTraceId);
+      setJudgeableTraceId(event.payload.judgeableTraceId);
       setHasAcceptedGuidance(event.payload.hasAcceptedGuidance);
       setIsRefreshingCapture(event.payload.isRefreshingCapture);
       setVoiceRuntime(event.payload.voiceRuntime);
@@ -8015,10 +8078,10 @@ function SettingsWindowApp() {
                   */
                   choices:
                     labelChoices != null &&
-                    labelChoices.traceId === guidanceTraceId
+                    labelChoices.traceId === judgeableTraceId
                       ? labelChoices.choices
                       : null,
-                  hasAnswer: guidanceTraceId != null,
+                  hasAnswer: judgeableTraceId != null,
                   choiceQuery: labelChoiceQuery,
                   correction: labelCorrection,
                   onChoiceQueryChange: setLabelChoiceQuery,
