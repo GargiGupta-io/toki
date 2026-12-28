@@ -340,6 +340,45 @@ function readCorrection({
 }
 
 /**
+ * Whether this snapshot holds an answer anybody can be right or wrong about.
+ *
+ * Split out of `buildGuidanceLabel` because two callers need the question
+ * without the row. The overlay holds the last judgeable answer so it can still
+ * be judged after the screen moves on, and the panel greys its dial out when
+ * there is nothing there -- and both of those have to agree, exactly, with
+ * what the builder will accept. Asking in two places and answering in two
+ * ways would mean a panel inviting a judgement the builder then discards.
+ *
+ * Deliberately says nothing about the build or the score. Those are facts
+ * about the caller, not about the screen.
+ */
+export function canJudge(snapshot: LabelSource): boolean {
+  // Mock guidance proves plumbing and nothing else; a fixture is a shape, not
+  // a screen.
+  if (snapshot.guidanceProviderMode === "mock") {
+    return false;
+  }
+
+  if (snapshot.guidanceFixture !== "safe") {
+    return false;
+  }
+
+  const goal = snapshot.guidanceRequest?.goal?.trim() ?? "";
+
+  if (snapshot.guidanceRequest == null || goal.length === 0) {
+    return false;
+  }
+
+  // Neither a target nor a stated reason for having none: nothing happened
+  // here that anybody can be right or wrong about. A refusal with a reason
+  // counts -- "it found nothing and that was wrong" is a row worth keeping.
+  return (
+    readTarget(snapshot.guidanceResult) != null ||
+    snapshot.guidanceProviderError != null
+  );
+}
+
+/**
  * Build a label, or refuse to.
  *
  * Refused for anything that is not a real decision about a real screen. A
@@ -388,30 +427,14 @@ export function buildGuidanceLabel({
     return null;
   }
 
-  // Mock guidance proves plumbing and nothing else; a fixture is a shape, not
-  // a screen.
-  if (snapshot.guidanceProviderMode === "mock") {
+  if (!canJudge(snapshot)) {
     return null;
   }
 
-  if (snapshot.guidanceFixture !== "safe") {
-    return null;
-  }
-
-  const request = snapshot.guidanceRequest;
-  const goal = request?.goal?.trim() ?? "";
-
-  if (request == null || goal.length === 0) {
-    return null;
-  }
-
+  // Narrowed by `canJudge` above, which is the one place these gates live.
+  const request = snapshot.guidanceRequest!;
+  const goal = request.goal!.trim();
   const chosen = readTarget(snapshot.guidanceResult);
-
-  // Neither a target nor a stated reason for having none: nothing happened
-  // here that anybody can be right or wrong about.
-  if (chosen == null && snapshot.guidanceProviderError == null) {
-    return null;
-  }
 
   const window = snapshot.captureMetadata?.activeWindow ?? null;
   const candidates = (request.screen?.candidates ?? []).map(readCandidate);
