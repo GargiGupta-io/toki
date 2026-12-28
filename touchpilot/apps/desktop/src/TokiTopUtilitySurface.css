@@ -1165,3 +1165,33 @@ button.toki-row:disabled {
   align-self: flex-start;
   margin-bottom: calc(var(--step) * 0.5);
 }
+
+/*
+  Nothing to judge.
+
+  Dimmed rather than removed, so the panel does not change height every time
+  guidance settles or clears. The controls are genuinely inert underneath --
+  the dial ignores pointers and keys and leaves the tab order, and the field
+  and button carry `disabled` -- because a control that only looks unavailable
+  is one somebody argues with.
+*/
+.toki-labelling[data-idle="true"] {
+  opacity: 0.4;
+}
+
+.toki-labelling[data-idle="true"] .toki-score-dial,
+.toki-labelling input:disabled,
+.toki-labelling button:disabled {
+  cursor: default;
+}
+
+.toki-labelling button:disabled:hover {
+  background: var(--raise);
+  color: var(--ink-dim);
+}
+
+/* The submit button keeps its fill, so it must lose it here too. */
+.toki-labelling-submit:disabled {
+  background: var(--raise) !important;
+  color: var(--ink-dim) !important;
+}
