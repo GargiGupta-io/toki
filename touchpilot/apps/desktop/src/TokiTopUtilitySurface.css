@@ -1195,3 +1195,19 @@ button.toki-row:disabled {
   background: var(--raise) !important;
   color: var(--ink-dim) !important;
 }
+
+/*
+  Which answer the dial is about.
+
+  Needed from the moment the held answer started outliving the request after
+  it: Toki takes the next hop by itself, so the status bar above can be
+  describing something else by the time anybody reaches the dial. Quoted,
+  because these are the person's own words and seeing them is what makes it
+  obvious at a glance which answer is being judged.
+*/
+.toki-labelling-subject {
+  color: var(--ink-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
