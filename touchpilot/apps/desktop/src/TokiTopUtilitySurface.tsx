@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { emitTo } from "@tauri-apps/api/event";
 
 import {
   CameraIcon,
@@ -731,6 +732,17 @@ function useFittedHeight(
       if (height > 0 && Math.abs(height - lastSent.current) > 2) {
         lastSent.current = height;
         void invoke("set_top_utility_height", { height }).catch(() => undefined);
+        /*
+         * Told to the overlay as well as to the window system.
+         *
+         * The overlay decides whether the pointer has left the panel, and it
+         * had no way to know how tall the panel was -- so it assumed, and
+         * collapsed the panel while somebody's cursor was plainly inside it,
+         * on the row they were reaching for.
+         */
+        void emitTo("overlay", "toki://top-utility-height", { height }).catch(
+          () => undefined,
+        );
       }
     };
 
