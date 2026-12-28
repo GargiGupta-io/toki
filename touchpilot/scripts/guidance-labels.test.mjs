@@ -491,6 +491,45 @@ test("the last answer stays judgeable until something supersedes it", () => {
 });
 
 /**
+ * The answer must not change under a judgement already half made.
+ *
+ * Holding the last judgeable answer was not enough. Choosing one of Toki's
+ * own suggestions writes a new result onto the same request -- same trace,
+ * same goal -- so the wrong answer somebody was part way through judging was
+ * swapped for the right one that their own correction produced. The panel
+ * showed the same goal throughout and had no way to say otherwise, and a
+ * score of eight was about to be filed against a correct answer.
+ *
+ * A row like that is the worst kind: it teaches that the right control was
+ * the wrong one, and it looks exactly like every honest row in the file.
+ */
+test("an answer being judged is pinned until the judgement is sent", () => {
+  // The panel says when somebody has started.
+  assert.match(appSource, /const judgementStarted =/u);
+  assert.match(appSource, /type: "hold-judgeable",\n\s+held: judgementStarted,/u);
+
+  // Any of the three is a judgement under way.
+  const started = appSource.slice(
+    appSource.indexOf("const judgementStarted ="),
+    appSource.indexOf("useEffect", appSource.indexOf("const judgementStarted =")),
+  );
+  assert.match(started, /labelScoreDraft !== usefulAtOrAbove/u);
+  assert.match(started, /labelNote\.trim\(\)\.length > 0/u);
+  assert.match(started, /labelCorrection != null/u);
+
+  // And the overlay stops replacing it, before it asks whether it could.
+  const capture = appSource.slice(
+    appSource.indexOf("judgeableHeldRef.current) {"),
+    appSource.indexOf("}, [debugSnapshot]);"),
+  );
+  assert.match(capture, /return;/u);
+  assert.ok(
+    capture.indexOf("return;") < capture.indexOf("canJudge(debugSnapshot)"),
+    "the hold must be checked before the snapshot is taken",
+  );
+});
+
+/**
  * Reaching for the dial must not advance the thing being judged.
  *
  * Toki watches every click on the display and treats one on its own target as
