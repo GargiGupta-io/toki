@@ -480,6 +480,17 @@ type OverlayCommand =
    * trace quoted in the question would just be echoed back.
    */
   | { type: "request-label-choices" }
+  /*
+   * A judgement is under way, so stop replacing the answer it is about.
+   *
+   * Holding the last judgeable answer was not enough. Choosing one of Toki's
+   * own suggestions writes a new result onto the same request -- same trace,
+   * same goal -- so the wrong answer somebody was halfway through judging was
+   * quietly swapped for the right one that their own correction produced. The
+   * panel showed the same goal throughout and could not tell them, and a low
+   * score was about to be filed against an answer that was correct.
+   */
+  | { type: "hold-judgeable"; held: boolean }
   // Command with Right Option. Its own chord, so that circling and speaking
   // cannot be started by the same key and then have to be told apart.
   | { type: "start-circle-select" }
@@ -3863,6 +3874,8 @@ function OverlayWindowApp() {
 
   const [judgeableSnapshot, setJudgeableSnapshot] =
     useState<DebugSnapshot | null>(null);
+  /** Set while the panel has a judgement in progress. See `hold-judgeable`. */
+  const judgeableHeldRef = useRef(false);
   // Declared above the snapshot that publishes it; the effect that fills it
   // lives further down, where `debugSnapshot` exists.
   const judgeableTraceId = judgeableSnapshot?.guidanceRequest?.traceId ?? null;
@@ -4019,6 +4032,12 @@ function OverlayWindowApp() {
    */
   useEffect(() => {
     if (!labellingBuild) {
+      return;
+    }
+
+    // Somebody is part way through judging this one. Replacing it now would
+    // move the question out from under an answer already half given.
+    if (judgeableHeldRef.current) {
       return;
     }
 
@@ -6915,6 +6934,11 @@ function OverlayWindowApp() {
       return;
     }
 
+    if (labellingBuild && event.payload.type === "hold-judgeable") {
+      judgeableHeldRef.current = event.payload.held;
+      return;
+    }
+
     if (labellingBuild && event.payload.type === "request-label-choices") {
       /*
        * Answered with the trace it was asked about, not just the list.
@@ -7694,6 +7718,29 @@ function SettingsWindowApp() {
       setLabelCorrection(null);
     }
   }, [labelScoreDraft, labelCorrection]);
+
+  /*
+   * Telling the overlay a judgement has started, so it stops replacing it.
+   *
+   * Started means the dial has been moved off the midpoint, a note typed, or
+   * a control picked -- any of which is somebody part way through an opinion.
+   * Ends at submit, which clears all three.
+   */
+  const judgementStarted =
+    labelScoreDraft !== usefulAtOrAbove ||
+    labelNote.trim().length > 0 ||
+    labelCorrection != null;
+
+  useEffect(() => {
+    if (!labellingBuild) {
+      return;
+    }
+
+    emitTo("overlay", "toki://overlay-command", {
+      type: "hold-judgeable",
+      held: judgementStarted,
+    } satisfies OverlayCommand).catch(() => undefined);
+  }, [judgementStarted]);
 
   function sendVerdict(score: number) {
     emitTo("overlay", "toki://overlay-command", {
