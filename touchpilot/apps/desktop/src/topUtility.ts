@@ -131,16 +131,37 @@ export function isTopUtilityRevealPoint(
   );
 }
 
+/**
+ * Whether the pointer is still on the expanded panel.
+ *
+ * `expandedHeight` is how tall the panel actually is, which the panel itself
+ * measures and reports. It used to be assumed: this read a constant, so the
+ * region stopped a little over two hundred points down however tall the panel
+ * really was. That was close enough while the panel was a row of buttons and
+ * badly wrong once it grew a list of controls -- the pointer would be plainly
+ * inside the black, on the row it was reaching for, and counted as having
+ * left. The panel then vanished a third of a second later, every time,
+ * exactly as somebody went to choose an answer.
+ *
+ * The constant is kept as the default, for the first moments before the panel
+ * has measured itself and for callers that have no height to give.
+ */
 export function isInsideExpandedTopUtility(
   point: TopUtilityPoint,
   viewport: ViewportMetrics,
+  expandedHeight: number = TOP_UTILITY_EXPANDED_HEIGHT,
 ): boolean {
   const left = (viewport.width - TOP_UTILITY_EXPANDED_WIDTH) / 2;
   const right = left + TOP_UTILITY_EXPANDED_WIDTH;
+  // A reported height of nothing means nothing has been measured yet, and a
+  // region shorter than the collapsed panel would be a region nobody is ever
+  // inside.
+  const height =
+    Number.isFinite(expandedHeight) && expandedHeight > 0
+      ? Math.max(expandedHeight, TOP_UTILITY_EXPANDED_HEIGHT)
+      : TOP_UTILITY_EXPANDED_HEIGHT;
   const bottom =
-    EXPANDED_SURFACE_TOP +
-    TOP_UTILITY_EXPANDED_HEIGHT +
-    EXPANDED_SURFACE_EXIT_PADDING;
+    EXPANDED_SURFACE_TOP + height + EXPANDED_SURFACE_EXIT_PADDING;
 
   return (
     point.x >= left - EXPANDED_SURFACE_EXIT_PADDING &&
