@@ -265,6 +265,7 @@ import {
   getPassiveTopUtilityMode,
   isTransientVoiceTopStatus,
   isInsideExpandedTopUtility,
+  TOP_UTILITY_EXPANDED_HEIGHT,
   isTopUtilityRevealPoint,
   settleTransientVoiceTopStatus,
   transientVoiceNoticeDurationMs,
@@ -518,6 +519,17 @@ function isHeldVoiceActivationSource(source: VoiceActivationSource): boolean {
 }
 
 const overlayWindow = getCurrentWindow();
+
+/*
+ * How tall the expanded panel is, as it last measured itself.
+ *
+ * Held outside the component because the pointer-move handler reads it on
+ * every move and must not wait for anything. The overlay decides whether the
+ * pointer has left the panel, and before this it had to assume a height --
+ * so a panel that had grown a list of controls was judged by the size it
+ * used to be, and collapsed under a cursor that was plainly inside it.
+ */
+let expandedTopUtilityHeight = TOP_UTILITY_EXPANDED_HEIGHT;
 
 /*
  * Toki's own windows, for deciding whether a click was progress on the task.
@@ -6284,7 +6296,7 @@ function OverlayWindowApp() {
 
       if (
         topUtilityModeRef.current === "expanded" &&
-        isInsideExpandedTopUtility(position, viewport)
+        isInsideExpandedTopUtility(position, viewport, expandedTopUtilityHeight)
       ) {
         clearTopUtilityTimer(topUtilityLeaveTimerRef);
         return;
@@ -6923,6 +6935,40 @@ function OverlayWindowApp() {
       return;
     }
   };
+
+  /*
+   * The panel telling the overlay how tall it has become.
+   *
+   * Subscribed once and written to a plain variable rather than state: the
+   * only reader is the pointer-move handler, which runs on every movement and
+   * must not re-render anything to find out.
+   */
+  useEffect(() => {
+    let unlistenHeight: (() => void) | undefined;
+    let disposedHeight = false;
+
+    void listen<{ height: number }>("toki://top-utility-height", (event) => {
+      const height = event.payload?.height;
+
+      if (typeof height === "number" && Number.isFinite(height) && height > 0) {
+        expandedTopUtilityHeight = height;
+      }
+    })
+      .then((cleanup) => {
+        if (disposedHeight) {
+          cleanup();
+          return;
+        }
+
+        unlistenHeight = cleanup;
+      })
+      .catch(() => undefined);
+
+    return () => {
+      disposedHeight = true;
+      unlistenHeight?.();
+    };
+  }, []);
 
   useEffect(() => {
     let unlistenCommand: (() => void) | undefined;
