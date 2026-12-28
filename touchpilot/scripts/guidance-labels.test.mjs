@@ -479,6 +479,59 @@ test("the last answer stays judgeable until something supersedes it", () => {
 });
 
 /**
+ * A command sent between windows must not be able to vanish.
+ *
+ * The overlay subscribed inside an effect that depends on the debug snapshot,
+ * so it unsubscribed and resubscribed many times a second -- the only way its
+ * closure could see current state. `listen` resolves a tick after it is
+ * called, so each of those cycles left a gap with nothing subscribed, and a
+ * command emitted into the gap was dropped with no error anywhere.
+ *
+ * Invisible for a command somebody presses and fatal for one the panel sends
+ * by itself: the request for the list of controls fires once, so landing in
+ * the gap meant "Fetching what it had to choose from..." for ever.
+ */
+test("the overlay subscribes to commands once, not on every snapshot", () => {
+  const start = appSource.indexOf(
+    'listen<OverlayCommand>("toki://overlay-command"',
+  );
+  assert.ok(start > 0, "the command listener moved");
+
+  // Through a ref, so the handler is current without resubscribing.
+  assert.match(appSource, /overlayCommandHandlerRef\.current = async/u);
+  assert.match(
+    appSource.slice(start, start + 200),
+    /overlayCommandHandlerRef\.current\(event\)/u,
+  );
+
+  // And the effect that subscribes depends on nothing.
+  const effect = appSource.slice(start, appSource.indexOf("}, []);", start) + 7);
+  assert.ok(
+    effect.endsWith("}, []);"),
+    "the subscription must not re-run on state",
+  );
+});
+
+/**
+ * And if one is dropped anyway, the panel says so rather than waiting.
+ *
+ * A cross-window request has no delivery guarantee worth relying on, so
+ * asking once and trusting it leaves a panel that looks busy for ever. It
+ * repeats while it waits and gives up out loud.
+ */
+test("the panel keeps asking for the controls, then stops and says so", () => {
+  // The trailing comma is the emit; the declaration above has none.
+  const start = appSource.indexOf('type: "request-label-choices",');
+  assert.ok(start > 0, "the panel's request moved");
+  const around = appSource.slice(start, start + 1400);
+
+  assert.match(around, /setInterval/u);
+  assert.match(around, /attempts > \d+/u);
+  assert.match(around, /Could not reach the list of controls/u);
+  assert.match(around, /clearInterval/u);
+});
+
+/**
  * Nothing to judge means the dial cannot be moved.
  *
  * The first real attempt at this set the dial to nought and typed a note
