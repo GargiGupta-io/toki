@@ -458,12 +458,24 @@ test("the last answer stays judgeable until something supersedes it", () => {
   assert.match(appSource, /canJudge\(debugSnapshot\)/u);
   assert.match(appSource, /setJudgeableSnapshot\(debugSnapshot\)/u);
 
-  // Cleared where the next request begins, and nowhere else.
+  /*
+   * Never emptied, only replaced.
+   *
+   * Clearing it when a request started was the first attempt and it was still
+   * too eager: Toki takes the next hop by itself the moment a click lands on
+   * a target, so the answer somebody was halfway through judging was wiped by
+   * Toki getting on with the job. The trace check and the goal shown beside
+   * the dial are what stop a judgement reaching the wrong answer.
+   */
   assert.equal(
     (appSource.match(/setJudgeableSnapshot\(null\)/gu) ?? []).length,
-    1,
-    "the held answer is dropped in exactly one place",
+    0,
+    "the held answer must outlive the request that follows it",
   );
+
+  // Which means the panel has to say which answer the dial is about.
+  assert.match(appSource, /judgeableGoal,/u);
+  assert.match(appSource, /setJudgeableGoal\(event\.payload\.judgeableGoal\)/u);
 
   // The row is built from the held answer, not from the live snapshot.
   const start = appSource.indexOf("async function keepGuidanceLabel(");
@@ -476,6 +488,36 @@ test("the last answer stays judgeable until something supersedes it", () => {
 
   // And the guard still refuses a judgement about a different answer.
   assert.match(keep, /judgedTraceId !== currentTraceId/u);
+});
+
+/**
+ * Reaching for the dial must not advance the thing being judged.
+ *
+ * Toki watches every click on the display and treats one on its own target as
+ * "done, find the next step". The monitor reports a position and nothing
+ * else, so pressing the dial counted as working: three fresh requests fired
+ * in thirteen seconds, and the judgement had no subject left by the time
+ * anybody made it.
+ */
+test("a click on Toki's own panel is not progress on the task", () => {
+  const start = appSource.indexOf('listen<ClickAwareNativeClick>');
+  assert.ok(start > 0, "the click listener moved");
+  const handler = appSource.slice(start, start + 1800);
+
+  assert.match(handler, /clickLandedOnOwnWindow\(click, await readOwnWindowFrames\(\)\)/u);
+
+  // Before the hit test, or the advance has already been decided.
+  assert.ok(
+    handler.indexOf("clickLandedOnOwnWindow") <
+      handler.indexOf("isClickInsideTarget"),
+    "the check must come before the target hit test",
+  );
+
+  // The overlay covers the whole display, so listing it would ignore
+  // every click there is.
+  const windows = appSource.match(/const ownClickableWindows = \[([^\]]*)\]/u);
+  assert.ok(windows != null, "the window list moved");
+  assert.doesNotMatch(windows[1], /overlay/u);
 });
 
 /**
