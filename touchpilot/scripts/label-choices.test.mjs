@@ -7,6 +7,10 @@ import {
   labelChoicesFor,
 } from "../apps/desktop/src/labelChoices.ts";
 import { usefulAtOrAbove } from "../apps/desktop/src/labelScore.ts";
+import {
+  buildGuidanceLabel,
+  canJudge,
+} from "../apps/desktop/src/guidanceLabels.ts";
 
 /**
  * The list somebody picks the right control out of, in the notch panel.
@@ -178,4 +182,51 @@ test("adjusting within wrong keeps the question open", () => {
   assert.equal(correctionIsAnswerable(45), true);
   assert.equal(correctionIsAnswerable(49), true);
   assert.equal(correctionIsAnswerable(51), false);
+});
+
+/**
+ * The question the panel and the builder must answer identically.
+ *
+ * The overlay holds an answer because `canJudge` said so, and the panel offers
+ * its dial because the same held answer exists. If this ever drifted from what
+ * `buildGuidanceLabel` accepts, the panel would invite judgements the builder
+ * silently discards -- which is indistinguishable, from the outside, from the
+ * bug this whole surface was built to fix.
+ */
+test("an answer is judgeable exactly when a row can be built from it", () => {
+  const answered = {
+    guidanceProviderMode: "live",
+    guidanceFixture: "safe",
+    guidanceRequest: { goal: "open settings", traceId: "t1", screen: {} },
+    guidanceResult: { step: { target: { label: "Settings", x: 1, y: 2, width: 3, height: 4 } } },
+    guidanceProviderError: null,
+    guidanceProviderName: "gemini",
+    captureMetadata: null,
+  };
+
+  assert.equal(canJudge(answered), true);
+  assert.notEqual(
+    buildGuidanceLabel({
+      snapshot: answered,
+      score: 10,
+      recordedAt: "2026-12-28T00:00:00.000Z",
+      enabled: true,
+    }),
+    null,
+  );
+
+  // A refusal with a stated reason is a row, and one of the better ones.
+  const refused = { ...answered, guidanceResult: null, guidanceProviderError: "nothing found" };
+  assert.equal(canJudge(refused), true);
+
+  // Silence is not.
+  assert.equal(canJudge({ ...answered, guidanceResult: null, guidanceProviderError: null }), false);
+  // Mock guidance proves plumbing, not a screen.
+  assert.equal(canJudge({ ...answered, guidanceProviderMode: "mock" }), false);
+  assert.equal(canJudge({ ...answered, guidanceFixture: "risky" }), false);
+  assert.equal(canJudge({ ...answered, guidanceRequest: null }), false);
+  assert.equal(
+    canJudge({ ...answered, guidanceRequest: { ...answered.guidanceRequest, goal: "   " } }),
+    false,
+  );
 });
