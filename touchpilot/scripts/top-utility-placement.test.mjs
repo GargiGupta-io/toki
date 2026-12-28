@@ -276,6 +276,7 @@ test("every route into the expanded panel makes its window key", () => {
  */
 
 import {
+  isInsideExpandedTopUtility,
   settleTransientVoiceTopStatus,
   transientVoiceNoticeDurationMs,
   TOP_UTILITY_RESULT_NOTICE_MS,
@@ -315,4 +316,74 @@ test("settling clears only the status it was armed for", () => {
   const settled = settleTransientVoiceTopStatus(noSpeech, "no_speech");
   assert.equal(settled.status, "idle");
   assert.equal(settled.error, undefined);
+});
+
+/**
+ * Whether the pointer is still on the panel, when the panel can change size.
+ *
+ * The overlay decides this, and it used to read a constant: the region ended
+ * a little over two hundred points down however tall the panel really was.
+ * Close enough while the panel was a row of buttons, and badly wrong once it
+ * grew a list of controls to choose the right answer from -- the pointer
+ * would be plainly inside the black, resting on the row it was reaching for,
+ * and counted as having left. The panel vanished a third of a second later,
+ * every time, exactly as somebody went to choose.
+ */
+const viewport = { width: 1440, height: 900, scaleFactor: 2 };
+const insideX = viewport.width / 2;
+
+test("a pointer on a grown panel is still on the panel", () => {
+  // Where the first row of a list of controls sits: well past the old
+  // constant, well inside a panel that is actually 470 points tall.
+  assert.equal(
+    isInsideExpandedTopUtility({ x: insideX, y: 300 }, viewport, 470),
+    true,
+  );
+  assert.equal(
+    isInsideExpandedTopUtility({ x: insideX, y: 460 }, viewport, 470),
+    true,
+  );
+});
+
+test("the same pointer was outside when the height was assumed", () => {
+  // The bug, stated as the behaviour it used to have.
+  assert.equal(
+    isInsideExpandedTopUtility({ x: insideX, y: 300 }, viewport),
+    false,
+  );
+});
+
+test("below a grown panel is still outside it", () => {
+  assert.equal(
+    isInsideExpandedTopUtility({ x: insideX, y: 560 }, viewport, 470),
+    false,
+  );
+});
+
+/**
+ * A height that has not been measured must not shrink the region.
+ *
+ * The panel reports its size after it lays out, so the overlay starts with
+ * nothing. Treating nothing as a height of nought would make a region nobody
+ * is ever inside, and the panel would collapse the instant it opened.
+ */
+test("an unmeasured or absurd height falls back rather than shrinking", () => {
+  for (const height of [0, -50, Number.NaN, Number.POSITIVE_INFINITY, 10]) {
+    assert.equal(
+      isInsideExpandedTopUtility({ x: insideX, y: 120 }, viewport, height),
+      true,
+      `${String(height)} shrank the region`,
+    );
+  }
+});
+
+test("the sides are unchanged by how tall the panel is", () => {
+  assert.equal(
+    isInsideExpandedTopUtility({ x: 0, y: 300 }, viewport, 470),
+    false,
+  );
+  assert.equal(
+    isInsideExpandedTopUtility({ x: viewport.width, y: 300 }, viewport, 470),
+    false,
+  );
 });
