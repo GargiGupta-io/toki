@@ -412,7 +412,10 @@ const appSource = readFileSync(
 
 test("a verdict names the answer it is judging, and is refused otherwise", () => {
   // The panel sends what it was showing.
-  assert.match(appSource, /type: "label-guidance",[\s\S]{0,400}traceId: guidanceTraceId/u);
+  assert.match(
+    appSource,
+    /type: "label-guidance",[\s\S]{0,400}traceId: judgeableTraceId/u,
+  );
 
   // The overlay compares before writing anything.
   const keep = appSource.slice(
@@ -430,8 +433,76 @@ test("a verdict names the answer it is judging, and is refused otherwise", () =>
 test("the panel is told which answer it is looking at", () => {
   // Without this the panel has nothing to send, and the check above is a
   // comparison of two nulls that always passes.
-  assert.match(appSource, /guidanceTraceId: guidanceRequest\?\.traceId \?\? null/u);
-  assert.match(appSource, /setGuidanceTraceId\(event\.payload\.guidanceTraceId\)/u);
+  assert.match(appSource, /judgeableTraceId,/u);
+  assert.match(
+    appSource,
+    /setJudgeableTraceId\(event\.payload\.judgeableTraceId\)/u,
+  );
+});
+
+/**
+ * The answer stays judgeable after the screen moves on.
+ *
+ * Judging used to read whatever the overlay held at that instant, and the
+ * overlay lets go by itself: a hard failure clears the request, the next one
+ * clears it, following the answer ends the session. So the row that matters
+ * most -- a wrong pick with the right control plainly visible -- was usually
+ * gone by the time anybody reached for the dial, and a count of rows read
+ * that as nobody labelling rather than nobody being able to.
+ *
+ * What must not come back is judging across answers, so the held one is
+ * cleared when a new request starts and the trace is still compared.
+ */
+test("the last answer stays judgeable until something supersedes it", () => {
+  // Held, and filled from the same question the builder asks.
+  assert.match(appSource, /canJudge\(debugSnapshot\)/u);
+  assert.match(appSource, /setJudgeableSnapshot\(debugSnapshot\)/u);
+
+  // Cleared where the next request begins, and nowhere else.
+  assert.equal(
+    (appSource.match(/setJudgeableSnapshot\(null\)/gu) ?? []).length,
+    1,
+    "the held answer is dropped in exactly one place",
+  );
+
+  // The row is built from the held answer, not from the live snapshot.
+  const start = appSource.indexOf("async function keepGuidanceLabel(");
+  const keep = appSource.slice(
+    start,
+    appSource.indexOf("append_guidance_label", start),
+  );
+  assert.match(keep, /snapshot: judgeableSnapshot/u);
+  assert.doesNotMatch(keep, /snapshot: debugSnapshot/u);
+
+  // And the guard still refuses a judgement about a different answer.
+  assert.match(keep, /judgedTraceId !== currentTraceId/u);
+});
+
+/**
+ * Nothing to judge means the dial cannot be moved.
+ *
+ * The first real attempt at this set the dial to nought and typed a note
+ * before finding out there was no answer to attach them to. Refusing at
+ * submit is too late to be anything but annoying.
+ */
+test("the panel's form goes inert when there is no answer", () => {
+  const surface = readFileSync(
+    path.join(
+      path.dirname(fileURLToPath(import.meta.url)),
+      "..",
+      "apps",
+      "desktop",
+      "src",
+      "TokiTopUtilitySurface.tsx",
+    ),
+    "utf8",
+  );
+
+  assert.match(surface, /data-idle=\{!labelling\.hasAnswer\}/u);
+  assert.match(surface, /disabled=\{!labelling\.hasAnswer\}/u);
+  // Genuinely inert, not only dimmed.
+  assert.match(surface, /tabIndex=\{disabled \? -1 : 0\}/u);
+  assert.match(surface, /aria-disabled=\{disabled\}/u);
 });
 
 /**
