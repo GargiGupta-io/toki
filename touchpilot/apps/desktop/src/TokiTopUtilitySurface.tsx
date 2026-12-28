@@ -154,6 +154,16 @@ export type UtilityLabelling = {
    * reading somebody gets the first time they drag the dial out of curiosity.
    */
   hasAnswer: boolean;
+  /**
+   * What the answer being judged was asked for, in the person's own words.
+   *
+   * On screen because the answer now outlives the request that followed it.
+   * Toki takes the next hop by itself the moment a click lands on a target,
+   * so by the time somebody reaches the dial the panel above may be talking
+   * about something else entirely -- and a judgement filed against the wrong
+   * question is the one kind of bad row that cannot be spotted later.
+   */
+  goal: string | null;
   /** What has been typed to narrow a list of a couple of hundred. */
   choiceQuery: string;
   /** Which control has been picked, or that it was in neither list. */
@@ -566,6 +576,11 @@ export function TokiTopUtilitySurface({
               >
                 submit
               </button>
+              {labelling.hasAnswer && labelling.goal != null && (
+                <small className="toki-labelling-subject">
+                  Judging: “{labelling.goal}”
+                </small>
+              )}
               {labelling.status != null && <small>{labelling.status}</small>}
               {!labelling.hasAnswer ? (
                 <small>Nothing to judge yet. Ask Toki something.</small>
