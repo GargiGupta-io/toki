@@ -113,11 +113,21 @@ export function TokiSuggestionList({
         ))}
       </ol>
 
-      {/* How to answer. A list somebody is expected to reply to has to say so,
-          and holding the key again is the way out when the problem was that
-          Toki misheard in the first place. */}
+      {/*
+        How to answer, truthfully.
+
+        This read "Say the number, or hold Option and ask again", which offers
+        two routes and is wrong about the first: nothing is listening until
+        Option is held, so saying a number into a quiet room does nothing. It
+        read as a feature that did not work rather than one described badly.
+
+        The list cannot simply be clicked instead. It is drawn on the overlay,
+        which ignores the cursor so that clicks reach the application being
+        guided -- the whole point of a window covering the screen.
+      */}
       <p className="toki-suggestions__hint">
-        Say the number, or hold Option and ask again.
+        Hold Option and say the number, or ask again. Double-tap Option to
+        type instead.
       </p>
     </div>
   );
