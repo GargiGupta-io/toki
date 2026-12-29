@@ -7162,6 +7162,21 @@ function OverlayWindowApp() {
     guidanceFixture,
     guidanceResult,
     gesturePointerDisplay,
+    /*
+     * Read above, and so it has to be listed here.
+     *
+     * Without it this effect kept whatever offers existed when it last ran
+     * for some other reason, which after a refusal is usually none. Saying
+     * "one" to a list plainly on screen then matched against an empty list,
+     * fell through, and was sent off as a brand new request -- so the answer
+     * was a search for a control called "one", and the offers sat there
+     * looking ignored. Intermittent, because whether a stale closure was in
+     * place depended on which other value happened to change alongside.
+     *
+     * Re-running costs nothing: the effect refuses to route a command it has
+     * already routed, by key.
+     */
+    pendingSuggestions,
   ]);
 
   useEffect(() => {
