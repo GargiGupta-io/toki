@@ -9,8 +9,26 @@ points at the control you need.
 It points. **It never clicks, and it never moves your real cursor.** That
 distinction is the product, and most of the engineering below follows from it.
 
-Built by [Gargi Gupta](https://github.com/GargiGupta-io) · 700+ commits ·
-432 tests
+Built by [Gargi Gupta](https://github.com/GargiGupta-io) · 854 commits ·
+997 tests
+
+### [Download for macOS](https://github.com/GargiGupta-io/toki/releases/latest)
+
+Apple silicon. Signed with a Developer ID and **notarized by Apple**, with the
+ticket stapled to the disk image, so it opens like any other app rather than
+behind a warning you have to click past.
+
+Verify it yourself before trusting it — that is the point of having done it:
+
+```bash
+xcrun stapler validate Toki-1.1.1.dmg
+spctl -a -vvv -t open --context context:primary-signature Toki-1.1.1.dmg
+# accepted
+# source=Notarized Developer ID
+```
+
+[toki-plum.vercel.app](https://toki-plum.vercel.app/) has the same download, a
+walkthrough, and what it costs.
 
 ---
 
@@ -177,10 +195,9 @@ Deployment is in [`DEPLOYMENT_RUNBOOK.md`](DEPLOYMENT_RUNBOOK.md).
 Working and deployed: hand tracking, the overlay, sign-in, payments end to end,
 the service on a free host, and live guidance through that service.
 
-Signed with a Developer ID and notarized by Apple. The released disk image
-carries a stapled notarization ticket, so macOS opens it without a warning.
-A locally built bundle is signed but not notarized, which is expected:
-notarization happens when a release is cut, not on every build.
+A bundle you build from this repository is signed but **not** notarized, and
+that is expected rather than a gap: notarization happens when a release is cut,
+not on every build. The download above is the notarized one.
 
 Not done: one known bug, where an ordinary pinch reaches the pressing state but
 fires no event. It stays listed because the hold-and-release checks are a manual
