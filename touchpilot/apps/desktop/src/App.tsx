@@ -606,10 +606,19 @@ const GUIDANCE_FAILURE_VISIBLE_MS = 8_000;
  * eight seconds is plenty to read one, but these are a question. Three entries
  * have to be read, thought about, and answered out loud, and a list that
  * vanishes while somebody is drawing breath to answer it is worse than not
- * offering. Still bounded, because this is a panel over somebody else's work
- * and nothing Toki draws should sit there indefinitely.
+ * offering.
+ *
+ * Thirty seconds was not enough. Answering is not just speaking -- it is
+ * reading three entries, reaching for Right Option, holding it, and then
+ * speaking, because Toki does not listen otherwise. That ran out mid-answer in
+ * use, and the reply then fell through as a brand new question, which looks
+ * exactly like the offers having been ignored.
+ *
+ * Still bounded, because this is a panel over somebody else's work and nothing
+ * Toki draws should sit there indefinitely. Asking anything else already clears
+ * the offers, so the timer only covers somebody who walked away.
  */
-const GUIDANCE_SUGGESTIONS_VISIBLE_MS = 30_000;
+const GUIDANCE_SUGGESTIONS_VISIBLE_MS = 60_000;
 const voiceCaptureStartupTimeoutMs = 5_000;
 
 type RenderedGuidanceTarget = TargetBox & {
