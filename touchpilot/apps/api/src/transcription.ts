@@ -112,6 +112,24 @@ export function createGeminiTranscriptionProvider({
               {
                 text: [
                   "Transcribe the speech in this audio exactly as spoken.",
+                  // Context, not a word list.
+                  //
+                  // Without it the model hears ordinary conversation and
+                  // picks the commoner word: "star this repo" came back as
+                  // "start this repo", "a new chat" as "a new chart". Both
+                  // are words somebody plausibly says, so nothing downstream
+                  // can catch it -- the request is answered, against the
+                  // wrong question, and looks like the screen was misread.
+                  //
+                  // Naming the words to expect would be worse: it would trade
+                  // these mistakes for the reverse ones, hearing "star" when
+                  // somebody said "start". Describing the situation biases
+                  // the same way without putting any word in anyone's mouth.
+                  "The speaker is asking where something is on their computer screen,",
+                  "so the words are usually about applications, windows, buttons,",
+                  "menus, tabs and web pages.",
+                  "Transcribe what was actually said: do not correct it, complete it,",
+                  "or substitute a word that would make more sense.",
                   "Reply with only the transcript text: no quotes, no labels, no commentary.",
                   "If there is no intelligible speech, reply with nothing at all.",
                 ].join(" "),
