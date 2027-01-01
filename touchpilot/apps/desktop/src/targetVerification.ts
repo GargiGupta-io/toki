@@ -462,7 +462,25 @@ function rejectTarget(
     semantic?: CandidateSemanticMatch | null;
     groundingScore?: number;
     reasons?: string[];
+    /**
+     * Why verification refused, in the pipeline's own terms. Kept exactly as
+     * it is: it lands in the validation issues and the diagnostics, where
+     * precision is the whole value.
+     */
     reason: string;
+    /**
+     * The same refusal, said to the person looking at the screen.
+     *
+     * The precise reason used to be shown to them verbatim, so declining to
+     * guess read as `target lacks a current-image localization trace and has
+     * no structured screen evidence`. Toki was behaving correctly and looked
+     * broken, which is worse than being wrong -- somebody who thinks the app
+     * is broken stops trusting the times it was right.
+     *
+     * Required rather than optional, so a new refusal cannot quietly go back
+     * to showing its internals.
+     */
+    plain: string;
   },
 ): GuidanceProviderResponse {
   const resolvedLabel = options.candidate
@@ -489,7 +507,7 @@ function rejectTarget(
     ...response,
     mode: "unavailable",
     result: undefined,
-    error: `Target verification failed: ${options.reason}`,
+    error: options.plain,
     validation: {
       valid: false,
       issues: [{ path: "step.target", message: options.reason }],
@@ -545,6 +563,7 @@ function verifyVisionOnlyTarget(
   if (!hasCurrentImageTrace) {
     return rejectTarget(response, target, {
       objective,
+      plain: "I found something, but it has no name I can read, so I will not point at it.",
       source: "vision",
       match: "vision_only",
       candidate,
@@ -557,6 +576,7 @@ function verifyVisionOnlyTarget(
   if (isGenericTargetLabel(target.label)) {
     return rejectTarget(response, target, {
       objective,
+      plain: "I can see this screen, but nothing on it clearly matches what you asked for.",
       source: "vision",
       match: "vision_only",
       candidate,
@@ -570,6 +590,7 @@ function verifyVisionOnlyTarget(
   if (!Number.isFinite(confidence) || confidence < VISION_ONLY_MIN_CONFIDENCE) {
     return rejectTarget(response, target, {
       objective,
+      plain: "I think I can see it, but not clearly enough to point at it with confidence.",
       source: "vision",
       match: "vision_only",
       candidate,
@@ -639,6 +660,7 @@ function verifyVisionOnlyTarget(
   if (!validation.valid) {
     return rejectTarget(response, target, {
       objective,
+      plain: "I found something close, but not close enough to be sure it is what you meant.",
       source: "vision",
       match: "vision_only",
       candidate,
@@ -709,6 +731,7 @@ export function verifyGuidanceTarget(
   if (!hasValidGeometry(inputTarget, request)) {
     return rejectTarget(response, inputTarget, {
       objective,
+      plain: "I found it, but it is off the edge of the screen.",
       source: "vision",
       match: "vision_only",
       reason: "target geometry is outside the active display",
@@ -728,6 +751,7 @@ export function verifyGuidanceTarget(
   if (hasRealCandidateClaim && directCandidate == null) {
     return rejectTarget(response, inputTarget, {
       objective,
+      plain: "I could not find that on this screen.",
       source: "vision",
       match: "candidate_id",
       reason: `claimed candidate ${claimedCandidateId} is not present in the current screen evidence`,
@@ -783,6 +807,7 @@ export function verifyGuidanceTarget(
   if (!hasValidGeometry(candidate, request)) {
     return rejectTarget(response, inputTarget, {
       objective,
+      plain: "I found it, but it is not somewhere I can point at on this display.",
       source,
       match,
       candidate,
@@ -794,6 +819,7 @@ export function verifyGuidanceTarget(
   if (isUnavailableCandidate(candidate)) {
     return rejectTarget(response, inputTarget, {
       objective,
+      plain: "That control is on the screen, but it is not usable right now.",
       source,
       match,
       candidate,
@@ -805,6 +831,7 @@ export function verifyGuidanceTarget(
   if (isBroadWeakCandidate(candidate)) {
     return rejectTarget(response, inputTarget, {
       objective,
+      plain: "I could only find the area around it, not the control itself.",
       source,
       match,
       candidate,
@@ -828,6 +855,7 @@ export function verifyGuidanceTarget(
   if (isGenericTargetLabel(resolvedLabel)) {
     return rejectTarget(response, inputTarget, {
       objective,
+      plain: "I found something with that name, but it does not look like what you asked for.",
       source,
       match,
       candidate,
@@ -892,6 +920,7 @@ export function verifyGuidanceTarget(
   if (!validation.valid) {
     return rejectTarget(response, inputTarget, {
       objective,
+      plain: "I found something close, but not close enough to be sure it is what you meant.",
       source,
       match: groundedMatch,
       candidate,
