@@ -127,3 +127,42 @@ test("a model with no request shape yields no provider, not a broken one", () =>
   );
   assert.notEqual(createTranscriptionProvider(options), undefined);
 });
+
+/**
+ * The decoder is told what kind of speech it is hearing.
+ *
+ * Two misreadings happened in real use: "star this repo" came back as "start
+ * this repo", and "a new chat" as "a new chart". Neither is catchable after
+ * the fact, because the wrong word is a real word -- the request goes ahead
+ * against a question nobody asked, and the screen gets blamed for it. One of
+ * those rows is in the labelling set, scored 0 for pointing at a video call
+ * button when the goal it recorded was "start a new chart".
+ */
+test("the audio prompt says what the speaker is doing", async () => {
+  let sentPrompt = null;
+
+  const provider = createGeminiTranscriptionProvider({
+    apiKey: "k",
+    model: "gemini-2.5-flash",
+    baseUrl: "https://example.invalid",
+    fetchImpl: async (_url, init) => {
+      const body = JSON.parse(init.body);
+      sentPrompt = body.contents[0].parts[0].text;
+      return {
+        ok: true,
+        json: async () => ({
+          candidates: [{ content: { parts: [{ text: "star this repo" }] } }],
+        }),
+      };
+    },
+  });
+
+  assert.equal(await provider({ audioBase64: "AAAA", format: "wav" }), "star this repo");
+  assert.match(sentPrompt, /where something is on their computer screen/u);
+
+  // Context, never a vocabulary. Naming the words to expect would trade these
+  // mistakes for the reverse ones -- hearing "star" when somebody said
+  // "start" -- so the instruction has to forbid substitution outright.
+  assert.match(sentPrompt, /do not correct it, complete it,\s*or substitute/u);
+  assert.match(sentPrompt, /Transcribe what was actually said/u);
+});
