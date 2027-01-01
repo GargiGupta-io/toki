@@ -261,3 +261,34 @@ test("nothing configured is reported as its own condition", () => {
   assert.match(transcriptionSelection, /Voice has no way to transcribe yet/u);
   assert.match(transcriptionSelection, /OpenAI API key/u);
 });
+
+/**
+ * The local decoder gets the same context the hosted one gets.
+ *
+ * Whisper leans on what it has already heard, and with nothing in front of it
+ * that is ordinary conversation -- where "start" is far commoner than "star",
+ * and "chart" than "chat". Both misreadings happened in real use, and neither
+ * can be caught afterwards, because the wrong word is a real word: the request
+ * proceeds against a question nobody asked.
+ *
+ * Whichever transcriber somebody ends up on, they should not get noticeably
+ * different hearing. A fix applied to one path and not the other is how that
+ * starts.
+ */
+test("local Whisper is told what it is about to hear", () => {
+  const source = readFileSync(libPath, "utf8");
+  const call = sliceRustFunction(
+    source,
+    "transcribe_voice_capture_with_local_whisper",
+  );
+
+  assert.match(call, /\.arg\("--prompt"\)/u, "whisper.cpp takes a prompt; pass one");
+  assert.match(call, /\.arg\(LOCAL_WHISPER_PROMPT\)/u);
+
+  // Phrased as speech, not as a word list: a list teaches the decoder to hear
+  // those words when they were not spoken, which is the same bug reversed.
+  const prompt = /const LOCAL_WHISPER_PROMPT: &str =\n?\s*"([^;]*)";/u.exec(source);
+  assert.ok(prompt, "the prompt must be a named constant, not an inline string");
+  assert.match(prompt[1], /star button/u);
+  assert.match(prompt[1], /Open the chat/u);
+});
