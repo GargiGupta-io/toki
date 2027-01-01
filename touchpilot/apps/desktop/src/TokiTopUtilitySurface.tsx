@@ -703,6 +703,21 @@ function useFittedHeight(
       return;
     }
 
+    /*
+     * Forget what was last sent, because the window no longer matches it.
+     *
+     * Opening the panel resizes its window to the fixed expanded height before
+     * any of this runs. The measurement below then skips sending anything when
+     * the content happens to be the height it was the last time the panel was
+     * open -- which, on the second and every later open, it usually is. So the
+     * window kept the small starting height while the content was taller, and
+     * the bottom of the panel was cut off at the window edge.
+     *
+     * Only ever costs one extra message, and only when something changed that
+     * could alter the height anyway.
+     */
+    lastSent.current = 0;
+
     const send = () => {
       /*
        * The panel measures itself, not the sum of its children.
