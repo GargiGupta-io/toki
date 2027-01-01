@@ -326,3 +326,218 @@ Source changes, automated tests, app-only production build, signing, replacement
 - The canonical checklist remains `touchpilot/docs/gesture-experience-manual-acceptance.md`. Its live cases remain `NOT RUN` until the user records results, and the first failure should be preserved before retrying.
 - Current built and installed executable SHA-256 values match at `f7dbda8ecb5be43cc5a033cc8ad039c8d8b9699696118b51825193a38c5d527c`; installed CDHash is `102050a23efbe8aa9ee30fd70407cb0b4adbe14c`; exactly one installed app process was observed as PID `8596`.
 - Fresh diagnostics are idle with Camera + Gestures off. No Toki command, gesture, TCC reset, commit, or push was performed.
+
+## 2026-12-31 Labelling-Pass Findings, Queued for One Fix Pass
+
+Found while the user ran the Phase 4 labelling batch. Agreed with the user:
+record them now, fix them together once the batch is finished, in one build.
+
+### A one-step task ends in a false failure
+
+Ask for something that takes a single click — "where is the wallpaper
+setting?" — click what Toki points at, and the overlay reports `Guidance
+unavailable — target verification failed: target lacks a current-image ...`.
+Nothing failed. The task was done.
+
+Toki does not know how many steps a task has. Every question becomes a
+one-step plan through `createSingleStepGuidanceTaskPlan`, whose objectives are
+just `[goal]`; the chain is what discovers any further steps. So after a click,
+a region watcher calls `continueGuidanceSession`, which re-asks the *same*
+original goal against the changed screen. That re-ask is the feature — it is
+what finds Mute after More options opened the menu — and it cannot be skipped
+for one-step tasks, because nothing knows which those are.
+
+The fix is not to skip the lookup. It is to change what an empty follow-up
+means. A first answer that finds nothing is a failure; a follow-up that finds
+nothing, after the user clicked the named control and the screen changed as
+predicted, is a finish and should say so. The continuation already passes
+`source: "session"` into `refreshCaptureMetadata`, so the two cases are
+distinguishable where the message is written.
+
+Costs labelling data as well as trust: a correct one-click answer looks like a
+failure, so some existing `wrong` scores may be this rather than bad vision.
+
+### The marker box is too small and sits askew
+
+Three independent reports, two of them on rows the user scored *useful* —
+Toki found the right control and the drawing let it down. "Where are my archive
+chats?" scored 78 when the pointing was correct. Verbatim notes: "the guidance
+box is a little askewed"; "correct control but the guidance box is too small
+doesnt fit the words properly"; "correct guidance but again too small of a box
+the box should be flexible shape and size and not fixed".
+
+Presentation dragging down scores on correct answers is the worst case for the
+labelling pass, because it mislabels a vision success as a vision failure.
+Until it is fixed the user has been told to score the pointing and put box
+complaints in the note.
+
+### No way to advance an informational step
+
+When guidance is information rather than a control — nothing to press — the
+chain waits for a screen change that will never come. The user wants a `Next`
+affordance just below the box.
+
+The signal already exists and is unused: `GuidanceResult.mode` is
+`"guide" | "answer" | "clarify"` in `packages/shared/src/index.ts`, and nothing
+in the desktop app ever reads it. Every answer is treated as something to click.
+
+Placement is the open question, and it is a real constraint rather than a
+preference. The overlay sets `setIgnoreCursorEvents(true)` because it covers
+the whole display; a button drawn on it cannot be clicked without Toki starting
+to swallow clicks meant for the app underneath, which is the one thing the
+product promises not to do. Three options:
+
+- Toggle click-through by region. Toki already streams the cursor position and
+  already tests whether the cursor is inside the notch panel, so the same trick
+  can disable click-through only while the cursor is over the button's
+  rectangle. Gives the button exactly where the user asked. Risks a fast click
+  during the toggle being missed or, worse, eaten; and `clickLandedOnOwnWindow`
+  deliberately excludes the overlay, so that exclusion would have to become
+  region-based or pressing Next would also count as task progress and advance
+  twice.
+- Put Next in the notch panel, which already accepts clicks on both the peek
+  bar and the expanded panel. No new machinery and no risk, at the cost of
+  travelling to the top of the display for every informational step.
+- Both, with the notch as a fallback if the toggle misbehaves.
+
+Not yet decided. Ask the user before building it.
+
+### Submitting a judgement looks like nothing happened
+
+After submit, the dial springs back to 50 and the `Judging:` line still names
+the same goal, because the held answer deliberately outlives the request — that
+is what stopped the judging window closing mid-judgement. So the panel after a
+successful submit is indistinguishable from the panel before it. The only
+feedback is a small "N judgements kept." line under the subject, easy to miss,
+and in one screenshot it sat right at the panel's bottom edge.
+
+Confirmed not a data loss: all four WhatsApp rows reached
+`guidance-labels.ndjson`.
+
+### Still open from earlier
+
+- `ownClickableWindows` lists only `settings` and `debug`. A click on
+  `preferences` still counts as doing the task.
+- Transcription can mangle the goal — one row records "Where do I start a new
+  ch**art**?" for a spoken "chat". The row stands, since Toki pointed at a
+  video-call button either way, but a mangled goal scores a microphone problem
+  as a vision problem.
+
+### A control scrolled out of view does not exist as far as Toki is concerned
+
+"Where do I check for software updates?" against System Settings, whose left
+sidebar was scrolled down so that General sat above the visible area. Toki
+found nothing.
+
+It is not that the model overlooked the row. The probe never collected it.
+`isOnScreen` in `macos_overlay.rs` keeps an element only if its rect intersects
+`screenBounds`, which is the window's own frame, and a row scrolled above the
+top of a sidebar does not intersect it. The filter is deliberate and correct as
+far as it goes — the comment records a carousel that kept off-screen slides at
+`x = -19161`, real elements with real labels that nobody could ever click, and
+collecting them filled the candidate budget with answers that could not be
+right. Loosening it outright would bring that back.
+
+So the gap is not the filter. It is that a scrolled-away control is
+indistinguishable, in the pool, from a control that does not exist — and Toki
+answers "I cannot see it" for both.
+
+The user asked for two behaviours, and they are complementary rather than
+alternatives:
+
+- Say it in words: "in the left sidebar, scroll up and find General, then click
+  it." This is the `mode: "answer"` path that nothing currently reads.
+- Keep watching while they scroll, re-analyse, and point as soon as the control
+  comes into view. This is the continuation machinery that already exists, but
+  it watches the region around a target and there is no target in this case, so
+  it would need a second trigger.
+
+A narrower probe change would make the first one accurate rather than a guess:
+collect elements that sit just outside the window — bounded, say, to within a
+window-height — but mark them as off-screen and never offer them as click
+targets. Toki could then name the row and the direction with certainty instead
+of inferring from the model's general knowledge of macOS. The carousel case
+stays excluded because `x = -19161` is nowhere near that bound.
+
+Worth deciding together with the Next affordance above, since both hinge on
+Toki being allowed to answer with information rather than a target.
+
+### Toki should offer a keyboard shortcut where one exists
+
+Pointing at File, then New Window, is the slow way to do a thing most people
+would rather press. The user asked for shortcuts to be surfaced where they are
+the normal way to work.
+
+Toki currently has no access to real shortcuts. The probe excludes menus
+outright -- `AXMenuBar`, `AXMenuBarItem`, `AXMenu` and `AXMenuItem` are neither
+collected nor descended into -- because it once spent its entire budget on
+File, Edit and View and handed the model twelve menu titles as the whole
+screen. That exclusion is right and should stay. Nothing reads
+`AXMenuItemCmdChar` or `AXMenuItemCmdModifiers` either.
+
+So a shortcut offered today would be the model reciting general knowledge:
+correct for Command-N in Firefox, wrong for anything app-specific or rebound,
+and wrong invisibly -- the person presses it and something else happens. A
+shortcut that does not work is worse than pointing, which at least fails where
+you can see it.
+
+The design that avoids that: a second, narrow pass that reads the menu bar for
+title, command character and modifiers, separate from the screen walk and on
+its own budget. Then "New Window - Command-N" is read from the application
+itself and survives a renamed command or a rebound key.
+
+Known limitation: many applications populate their menus lazily, so items can
+come back empty until a menu has been opened once. Some applications will yield
+shortcuts and some will not, and Toki must be willing to say nothing rather
+than fill the gap from memory.
+
+Same family as the two items above: all three need Toki to be able to answer
+with information rather than a target.
+
+### A refusal does not say why
+
+"How do I star this repo?" on a pull request page. There is no star control on
+that page, which is a good reason to decline -- but what the overlay showed was
+`Target verification failed: target lacks a current-image localization trace
+and has no structured screen evidence`. That is an internal diagnostic, and to
+anyone reading it the app looks broken rather than correct.
+
+Two separate things to fix. The message shown to a person must be about the
+screen, not about the pipeline. And where Toki can tell why, it should say so:
+this is a pull request page, the star control lives on the repository root.
+
+### Clicking the target does not always dismiss the guidance
+
+Clicked Issues on a GitHub pull request page; the dotted marker stayed where it
+was. The advance watcher compares the region around the target before and
+after, and on a site whose navigation bar survives the navigation, that region
+looks identical afterwards -- the Issues tab is still an Issues tab in the same
+place. So nothing registers as having happened.
+
+Region comparison is correct for menus, which is what it was built for. It
+cannot see a whole-page change that leaves the clicked control untouched.
+
+### Guidance can point where the control used to be
+
+Reported as Toki giving "a recorded answer": after scrolling a page, the
+guidance names the right control but the box is drawn where that control would
+have been before the scroll. The row "Where do I eject this drive?" shows the
+same shape -- correct control named, marker on the Bin.
+
+Not yet root-caused. The screenshot is captured per request rather than reused,
+so a stale cache is not the obvious explanation; the candidate pool, the
+mapping from the model's answer back to a screen position, and the delay
+between capture and draw are all still open. Worth tracing before any fix,
+because it is the one failure that makes a correct answer look wrong.
+
+### A shortcut-only action has no control to point at
+
+"How do I see hidden files?" in Finder, scored 35. There is no control for it
+at all: it is Command-Shift-period and nothing else.
+
+This sharpens the shortcut item above. Finder has no menu item for showing
+hidden files, so walking the menu bar would not find this one either. Reading
+shortcuts from the menu bar covers the common cases exactly; cases like this
+can only come from the model's own knowledge, with the risk that a wrong
+shortcut fails invisibly. They need different treatment, and Toki should be
+able to say which kind it is offering.
