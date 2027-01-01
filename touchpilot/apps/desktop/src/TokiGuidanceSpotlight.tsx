@@ -2,6 +2,7 @@
 // Source-available for evaluation only; see LICENSE at the repository root.
 // Not open source: no redistribution, derivative works, or presenting as your own.
 
+import { markerRect } from "./guidanceMarker";
 import type { TargetBox } from "@toki/shared";
 import { parseColour } from "./creatureColour";
 import type { ViewportMetrics } from "./overlayGeometry";
@@ -41,8 +42,6 @@ export const spotlightPolicy = Object.freeze({
    */
   scrimOpacity: 0.44,
 
-  /** Breathing room around the target, so the hole does not clip its edges. */
-  paddingPx: 8,
 
   cornerRadiusPx: 10,
 
@@ -86,9 +85,6 @@ export function withAlpha(colour: string, alpha: number): string {
   return `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${alpha})`;
 }
 
-function clamp(value: number, low: number, high: number): number {
-  return Math.min(Math.max(value, low), high);
-}
 
 /**
  * Where the line should stop.
@@ -147,15 +143,10 @@ export function TokiGuidanceSpotlight({
     return null;
   }
 
-  const { paddingPx, cornerRadiusPx, minimumArrowPx, fillAlpha, glowAlpha } =
+  const { cornerRadiusPx, minimumArrowPx, fillAlpha, glowAlpha } =
     spotlightPolicy;
 
-  const hole = {
-    x: clamp(target.x - paddingPx, 0, viewport.width),
-    y: clamp(target.y - paddingPx, 0, viewport.height),
-    width: Math.min(target.width + paddingPx * 2, viewport.width),
-    height: Math.min(target.height + paddingPx * 2, viewport.height),
-  };
+  const hole = markerRect(target, viewport);
   const centre = {
     x: hole.x + hole.width / 2,
     y: hole.y + hole.height / 2,
