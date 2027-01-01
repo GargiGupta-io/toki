@@ -399,7 +399,7 @@ test("combined evidence enforces the provider-confidence boundary", () => {
   // low confidence means the provider's label is not merged in, so the
   // candidate is left as a bare "+" and refused for having no real label.
   assert.equal(lowResult.mode, "unavailable");
-  assert.match(lowResult.error, /blank or generic label/);
+  assert.match(lowResult.validation.issues[0].message, /blank or generic label/);
   assert.ok(
     !lowResult.debug.targetVerification.reasons.includes(
       "provider-semantic-augmentation",
@@ -438,7 +438,7 @@ test("combined evidence requires a current-image localization trace", () => {
   );
 
   assert.equal(result.mode, "unavailable");
-  assert.match(result.error, /blank or generic label/);
+  assert.match(result.validation.issues[0].message, /blank or generic label/);
   assert.ok(
     !result.debug.targetVerification.reasons.includes(
       "provider-semantic-augmentation",
@@ -556,7 +556,7 @@ test("low-confidence current-image target is rejected", () => {
 
   assert.equal(result.mode, "unavailable");
   assert.equal(result.result, undefined);
-  assert.match(result.error, /confidence 65% is below the required 72%/);
+  assert.match(result.validation.issues[0].message, /confidence 65% is below the required 72%/);
   assert.equal(result.debug.targetVerification.status, "rejected");
   assert.equal(result.debug.targetVerification.source, "vision");
 });
@@ -580,7 +580,7 @@ test("generic current-image labels are rejected even at high confidence", () => 
 
   assert.equal(result.mode, "unavailable");
   assert.equal(result.result, undefined);
-  assert.match(result.error, /blank or generic label/);
+  assert.match(result.validation.issues[0].message, /blank or generic label/);
   assert.equal(result.debug.targetVerification.status, "rejected");
   assert.equal(result.debug.targetVerification.source, "vision");
   assert.equal(result.debug.targetVerification.match, "vision_only");
@@ -670,7 +670,7 @@ test("stale candidate ids are rejected", () => {
 
   assert.equal(result.mode, "unavailable");
   assert.equal(result.result, undefined);
-  assert.match(result.error, /missing-candidate is not present/);
+  assert.match(result.validation.issues[0].message, /missing-candidate is not present/);
   assert.equal(result.debug.targetVerification.status, "rejected");
 });
 
@@ -692,7 +692,7 @@ test("a hidden candidate is still refused", () => {
   );
 
   assert.equal(hiddenResult.mode, "unavailable");
-  assert.match(hiddenResult.error, /hidden or disabled/);
+  assert.match(hiddenResult.validation.issues[0].message, /hidden or disabled/);
 });
 
 test("off-display and broad container targets are rejected", () => {
@@ -723,8 +723,8 @@ test("off-display and broad container targets are rejected", () => {
     request([broad]),
   );
 
-  assert.match(offDisplay.error, /outside the active display/);
-  assert.match(broadResult.error, /broad container/);
+  assert.match(offDisplay.validation.issues[0].message, /outside the active display/);
+  assert.match(broadResult.validation.issues[0].message, /broad container/);
 });
 
 test("blank and generic candidate labels are rejected", () => {
@@ -942,4 +942,29 @@ test("grounded final rectangles remain inside display bounds", () => {
   assert.ok(target.y >= 0);
   assert.ok(target.x + target.width <= 800);
   assert.ok(target.y + target.height <= 600);
+});
+
+/**
+ * The precise reason and the sentence a person reads are different strings.
+ *
+ * Every assertion above reads the reason out of the validation issue, which is
+ * where it belongs: diagnostics are the place for "candidate ax-12 is a broad
+ * container rather than a precise control". What reaches the overlay is a
+ * sentence about the screen, because the pipeline's own words made correct
+ * behaviour look like a crash.
+ */
+test("the refusal shown to a person is not the refusal written for diagnostics", () => {
+  const offDisplay = verifyGuidanceTarget(
+    response({ label: "Outside", x: 790, y: 100, width: 44, height: 44 }),
+    request(),
+  );
+
+  assert.match(
+    offDisplay.validation.issues[0].message,
+    /outside the active display/,
+    "the reason keeps its precision",
+  );
+  assert.doesNotMatch(offDisplay.error, /outside the active display/u);
+  assert.doesNotMatch(offDisplay.error, /candidate|trace|evidence|geometry/iu);
+  assert.match(offDisplay.error, /off the edge of the screen/u);
 });
