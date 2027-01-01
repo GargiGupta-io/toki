@@ -85,9 +85,27 @@ export const TOP_UTILITY_EXPANDED_HEIGHT = 218;
 const EXPANDED_SURFACE_TOP = 0;
 const EXPANDED_SURFACE_EXIT_PADDING = 20;
 
+/**
+ * What the panel falls back to when nobody is pointing at it.
+ *
+ * Hidden when Toki has nothing to say, because a bar sitting over somebody's
+ * menu bar forever is clutter they did not ask for.
+ *
+ * The exception is a judgement still waiting to be made. The panel is the only
+ * way to reach the dial, and a status line expires on its own a few seconds
+ * after an answer arrives -- so the panel used to vanish while the answer it
+ * was judging was still held, taking the dial with it and stranding the
+ * judgement. Reaching the dial again meant asking Toki something else, which
+ * replaces the very answer somebody was trying to score.
+ */
 export function getPassiveTopUtilityMode(
   status: TokiTopStatusModel | null,
+  judgementPending: boolean = false,
 ): TopUtilityMode {
+  if (judgementPending) {
+    return "peek";
+  }
+
   return status == null ? "hidden" : "peek";
 }
 
