@@ -276,6 +276,7 @@ test("every route into the expanded panel makes its window key", () => {
  */
 
 import {
+  getPassiveTopUtilityMode,
   isInsideExpandedTopUtility,
   settleTransientVoiceTopStatus,
   transientVoiceNoticeDurationMs,
@@ -386,4 +387,111 @@ test("the sides are unchanged by how tall the panel is", () => {
     isInsideExpandedTopUtility({ x: viewport.width, y: 300 }, viewport, 470),
     false,
   );
+});
+
+/**
+ * The panel has to outlive the thing it is judging.
+ *
+ * A status line expires a few seconds after an answer arrives, and the passive
+ * mode is driven by that status, so the panel hid itself while the answer it
+ * was judging was still held. The dial went with it. Getting the dial back
+ * meant asking Toki something else, which replaces the answer being scored --
+ * so the judgement could not be finished at all, only abandoned.
+ */
+test("a pending judgement keeps the panel reachable", () => {
+  assert.equal(getPassiveTopUtilityMode(null), "hidden");
+  assert.equal(getPassiveTopUtilityMode(null, false), "hidden");
+  assert.equal(
+    getPassiveTopUtilityMode(null, true),
+    "peek",
+    "a held answer must keep a way back to the dial",
+  );
+});
+
+test("every path that collapses the panel asks the same question", () => {
+  // Three of them: the status effect, the pointer-leave timer, and the panel
+  // closing itself. One disagreeing would hide the panel a moment after the
+  // others revealed it, which is indistinguishable from the original bug.
+  const calls = appSource.match(/getPassiveTopUtilityMode\(/gu) ?? [];
+  assert.equal(calls.length, 3, "expected exactly three collapse paths");
+
+  assert.match(
+    appSource,
+    /getPassiveTopUtilityMode\(topStatus, judgeableTraceId != null\)/u,
+  );
+  assert.match(
+    appSource,
+    /getPassiveTopUtilityMode\(\s*topStatusRef\.current,\s*judgementPendingRef\.current,\s*\)/u,
+  );
+  assert.match(
+    appSource,
+    /getPassiveTopUtilityMode\(topStatusRef\.current, judgeableTraceId != null\)/u,
+  );
+});
+
+/**
+ * The leave timer fires from a listener installed once, so a value read
+ * directly would be whatever it was at install time -- always null, since
+ * nothing is judgeable when the overlay starts.
+ */
+test("the leave timer reads the pending judgement through a ref", () => {
+  assert.match(appSource, /const judgementPendingRef = useRef\(false\)/u);
+  assert.match(
+    appSource,
+    /judgementPendingRef\.current = judgeableTraceId != null/u,
+  );
+});
+
+/**
+ * Reopening the panel must re-send its height.
+ *
+ * Entering expanded mode resizes the window to the fixed starting height,
+ * `TOP_UTILITY_EXPANDED_HEIGHT`, before the webview measures anything. The
+ * measurement then suppresses a send when the value matches what it sent last
+ * time -- and on every open after the first, the content is usually exactly as
+ * tall as it was before. So the window stayed at the starting height while the
+ * content was taller, and the panel was cut off at the window edge: the dial
+ * and the subject line visible, whatever sat below them outside the window.
+ *
+ * Pinned to the source because the bug is the *absence* of a reset, which
+ * nothing observable distinguishes from a panel that simply happens to fit.
+ */
+test("opening the panel forgets the height it last sent", () => {
+  const surface = readFileSync(
+    path.join(
+      scriptsDirectory,
+      "..",
+      "apps",
+      "desktop",
+      "src",
+      "TokiTopUtilitySurface.tsx",
+    ),
+    "utf8",
+  );
+
+  const hook = surface.slice(surface.indexOf("function useFittedHeight"));
+  const reset = hook.indexOf("lastSent.current = 0;");
+  const firstSend = hook.indexOf("const send = () => {");
+
+  assert.ok(reset > -1, "the hook must clear the last-sent height");
+  assert.ok(
+    reset < firstSend,
+    "it must be cleared before any measurement can skip itself",
+  );
+
+  // The Rust side is the other half of this: it sets the fixed height on every
+  // expand, which is what makes the stale value wrong rather than merely stale.
+  const lib = readFileSync(
+    path.join(
+      scriptsDirectory,
+      "..",
+      "apps",
+      "desktop",
+      "src-tauri",
+      "src",
+      "lib.rs",
+    ),
+    "utf8",
+  );
+  assert.match(lib, /"expanded" => \{[\s\S]{0,900}TOP_UTILITY_EXPANDED_HEIGHT/u);
 });
