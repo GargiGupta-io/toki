@@ -4987,6 +4987,14 @@ fn validate_voice_transcript(text: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// What the local decoder is told it is about to hear.
+///
+/// See the call site: this exists so "star this repo" stops arriving as
+/// "start this repo".
+const LOCAL_WHISPER_PROMPT: &str =
+    "Where is the star button? Open the chat. Show me the sidebar, the toolbar, \
+     the menu bar, the bookmarks, the archive, the repository tab.";
+
 fn transcribe_voice_capture_with_local_whisper(
     audio_bytes: Vec<u8>,
     request: &VoiceTranscriptionRequest,
@@ -5008,6 +5016,20 @@ fn transcribe_voice_capture_with_local_whisper(
         .arg(&model_path)
         .arg("-f")
         .arg(&wav_path)
+        // Context for the decoder, the same as the hosted path gets.
+        //
+        // Whisper leans on what it has already heard, and with nothing in
+        // front of it that is ordinary conversation -- where "start" is far
+        // commoner than "star" and "chart" than "chat". Both misreadings have
+        // happened here, and neither is catchable afterwards: the wrong word
+        // is a real word, so the request proceeds against a question nobody
+        // asked and the screen gets blamed.
+        //
+        // Phrased as something a person would say rather than a word list, so
+        // it biases the decoder without teaching it to hear these words when
+        // they were not spoken.
+        .arg("--prompt")
+        .arg(LOCAL_WHISPER_PROMPT)
         .arg("-otxt")
         .arg("-of")
         .arg(&output_prefix)
