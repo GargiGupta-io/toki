@@ -1,3 +1,4 @@
+import { markerRect } from "./guidanceMarker";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { emitTo, listen } from "@tauri-apps/api/event";
@@ -233,7 +234,7 @@ import {
 } from "./permissionOnboarding";
 import { TokiTaskProgress } from "./TokiTaskProgress";
 import { TokiSelectionTrail } from "./TokiSelectionTrail";
-import { TokiGuidanceSpotlight, spotlightPolicy } from "./TokiGuidanceSpotlight";
+import { TokiGuidanceSpotlight } from "./TokiGuidanceSpotlight";
 import { placeGuidanceAnchor } from "./guidanceAnchorPlacement";
 import { matchSpokenChoice } from "./suggestionChoice";
 import { TokiSuggestionList } from "./TokiSuggestionList";
@@ -892,6 +893,7 @@ function getTokiTopStatusModel({
   serviceWaking,
   pointerExplanation,
   guidanceFailure,
+  guidanceFinished,
   guidanceSuggestions,
   hasAcceptedGuidance,
   targetLabel,
@@ -913,6 +915,16 @@ function getTokiTopStatusModel({
   serviceWaking: boolean;
   pointerExplanation: PointerExplanationState | null;
   guidanceFailure: string | null;
+  /**
+   * The chain ran out after a click, rather than failing.
+   *
+   * Toki does not know how many steps a task takes: every question becomes a
+   * one-step plan, and the follow-up after a click is what discovers any
+   * further steps. So a task that really was one click ends with a follow-up
+   * that finds nothing -- which is the task being over, not a fault, and must
+   * not be reported in the same red words as a fault.
+   */
+  guidanceFinished: boolean;
   /** What Toki offered instead, when it could not find what was asked for. */
   guidanceSuggestions: GuidanceSuggestion[];
   hasAcceptedGuidance: boolean;
@@ -1149,6 +1161,14 @@ function getTokiTopStatusModel({
         mode: "warning",
         label: "I couldn't find that",
         message: `${guidanceSuggestions.length} things on screen might be it`,
+      };
+    }
+
+    if (guidanceFinished) {
+      return {
+        mode: "ready",
+        label: "That looks done",
+        message: "Nothing further to point at. Ask me something else.",
       };
     }
 
@@ -2354,6 +2374,8 @@ function OverlayWindowApp() {
   const [guidanceFixture, setGuidanceFixture] = useState<GuidanceFixture>("safe");
   const [captureMetadata, setCaptureMetadata] = useState<CaptureMetadata | null>(null);
   const [screenshotCapture, setScreenshotCapture] = useState<ScreenshotCapture | null>(null);
+  /** The chain ran out after a click rather than failing. See the status model. */
+  const [guidanceFinished, setGuidanceFinished] = useState(false);
   const [guidanceProviderMode, setGuidanceProviderMode] =
     useState<GuidanceProviderMode>("unavailable");
   /** Set when the service says this needs a paid plan, so the offer is shown. */
@@ -2822,15 +2844,12 @@ function OverlayWindowApp() {
   const guidanceAnchor =
     hasAcceptedGuidance && activeTarget != null
       ? placeGuidanceAnchor(
-          {
-            // The drawn box, not the raw target: the spotlight pads the region
-            // out, and standing in the gap means standing outside what is
-            // actually on screen rather than outside the numbers.
-            x: activeTarget.x - spotlightPolicy.paddingPx,
-            y: activeTarget.y - spotlightPolicy.paddingPx,
-            width: activeTarget.width + spotlightPolicy.paddingPx * 2,
-            height: activeTarget.height + spotlightPolicy.paddingPx * 2,
-          },
+          // The drawn box, not the raw target: standing in the gap means
+          // standing outside what is actually on screen rather than outside
+          // the numbers. The same function the spotlight draws with, because
+          // these two computing the box separately is how the blob ends up
+          // sitting on the control it was asked to point at.
+          markerRect(activeTarget, viewport),
           pointerShadowGeometry,
           viewport,
         )
@@ -3148,6 +3167,7 @@ function OverlayWindowApp() {
     serviceWaking,
     pointerExplanation,
     guidanceFailure: visibleGuidanceFailure,
+    guidanceFinished,
     guidanceSuggestions: pendingSuggestions,
     hasAcceptedGuidance,
     targetLabel: activeTarget.label,
@@ -3840,13 +3860,6 @@ function OverlayWindowApp() {
     });
   }, [acceptedTarget]);
 
-  useEffect(() => {
-    topStatusRef.current = topStatus;
-
-    if (topUtilityModeRef.current !== "expanded") {
-      requestTopUtilityMode(getPassiveTopUtilityMode(topStatus));
-    }
-  }, [topStatus]);
 
   useEffect(() => {
     if (!isTransientVoiceTopStatus(voiceRuntime.status)) {
@@ -3890,6 +3903,23 @@ function OverlayWindowApp() {
   const judgeableTraceId = judgeableSnapshot?.guidanceRequest?.traceId ?? null;
   /** What was asked, so the panel can name the answer it is judging. */
   const judgeableGoal = judgeableSnapshot?.guidanceRequest?.goal?.trim() ?? null;
+
+  /*
+   * Read by the pointer-leave timer, which runs from a listener and would
+   * otherwise close over whatever this was when the listener was installed.
+   */
+  const judgementPendingRef = useRef(false);
+  judgementPendingRef.current = judgeableTraceId != null;
+
+  useEffect(() => {
+    topStatusRef.current = topStatus;
+
+    if (topUtilityModeRef.current !== "expanded") {
+      requestTopUtilityMode(
+        getPassiveTopUtilityMode(topStatus, judgeableTraceId != null),
+      );
+    }
+  }, [topStatus, judgeableTraceId]);
 
   const overlaySnapshot = useMemo<OverlaySnapshot>(
     () => ({
@@ -4716,6 +4746,7 @@ function OverlayWindowApp() {
     // question means they are no longer answerable, and leaving them up means
     // the next thing said could be read as choosing from a stale list.
     setPendingSuggestions([]);
+    setGuidanceFinished(false);
 
     const trace = startGuidanceTrace(goal, providerMode, traceOptions);
     guidanceRefreshInFlightRef.current = true;
@@ -4991,6 +5022,17 @@ function OverlayWindowApp() {
         setGuidanceProviderName(providerResponse.providerName ?? null);
         setGuidanceProviderDebug(providerResponse.debug ?? null);
         setGuidanceProviderError(providerResponse.error ?? null);
+        /*
+         * Whether this was the end of the chain rather than a fault.
+         *
+         * Only a continuation can finish: it runs because somebody clicked the
+         * control they were told to click and the screen changed the way it was
+         * meant to. A first answer that finds nothing has found nothing, and
+         * stays a failure.
+         */
+        setGuidanceFinished(
+          traceOptions.source === "session" && providerResponse.error != null,
+        );
         // Cleared on every answer, not only on the ones that carry offers, so
         // a stale list from an earlier screen can never be chosen from.
         setPendingSuggestions(providerResponse.suggestions ?? []);
@@ -6333,7 +6375,12 @@ function OverlayWindowApp() {
       if (topUtilityLeaveTimerRef.current == null) {
         topUtilityLeaveTimerRef.current = window.setTimeout(() => {
           topUtilityLeaveTimerRef.current = null;
-          requestTopUtilityMode(getPassiveTopUtilityMode(topStatusRef.current));
+          requestTopUtilityMode(
+            getPassiveTopUtilityMode(
+              topStatusRef.current,
+              judgementPendingRef.current,
+            ),
+          );
         }, TOP_UTILITY_LEAVE_DELAY_MS);
       }
     }
@@ -7913,7 +7960,7 @@ function SettingsWindowApp() {
 
   function collapseTopUtility() {
     void setTopUtilityWindowMode(
-      getPassiveTopUtilityMode(topStatusRef.current),
+      getPassiveTopUtilityMode(topStatusRef.current, judgeableTraceId != null),
     ).catch(() => undefined);
   }
 
